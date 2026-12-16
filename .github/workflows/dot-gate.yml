@@ -40,17 +40,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python3 -m pip install --upgrade pip pillow numpy
       - name: Typecheck and verify the shipped Flow frontend bytes
-        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) || (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe') }}
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
           npm run flow:check
       - name: Run python3 -B scripts/check_portable.py
         env:
-          FLOW_G4_VISUAL_REQUIRED: ${{ (github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+          FLOW_G4_VISUAL_REQUIRED: ${{ (github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) || (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe')) && '1' || '0' }}
         run: python3 -B scripts/check_portable.py
+      - name: Load only the pinned public G1 for the isolated Flow probe
+        if: ${{ github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe' }}
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          git -c credential.helper= -c http.https://github.com/.extraheader= fetch --quiet --no-tags --depth=1 --no-recurse-submodules --no-write-fetch-head https://github.com/KatouAkane/flow-video-director-dot.git d464eac866cca350fe646578b4fe75d4899c15d3
+          test "$(git rev-parse --verify 'd464eac866cca350fe646578b4fe75d4899c15d3^{commit}')" = 'd464eac866cca350fe646578b4fe75d4899c15d3'
       - name: Flow F0 paired renderer benchmark
-        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) || (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe') }}
         run: python3 -B scripts/benchmark_pack_renderer.py
       - name: Flow F0 renderer repeatability diagnosis
-        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) || (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe') }}
         run: python3 -B scripts/diagnose_pack_renderer_drift.py
+      - name: Flow F0 same-CLI capture and encoder witness (untimed)
+        if: ${{ github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-drift-probe' }}
+        run: python3 -B scripts/diagnose_pack_renderer_drift.py --same-cli-tap
