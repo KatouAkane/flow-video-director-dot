@@ -6,7 +6,7 @@ only the software-encoder control writes two private, temporary MP4s.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from fractions import Fraction
 import hashlib
 import io
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import statistics
 import subprocess
@@ -26,6 +27,7 @@ import benchmark_pack_renderer as bench
 FIXTURE = bench.FIXTURE
 TRIALS = 3
 MARKER = "FLOW_G4_PACK_DRIFT_DIAGNOSTIC "
+TAP_MARKER = "FLOW_G4_PACK_SAME_CLI_TAP "
 WIDTH, HEIGHT, FPS = (FIXTURE[key] for key in ("width", "height", "fps"))
 FRAMES, START = (FIXTURE[key] for key in ("frames", "start_frame"))
 MAX_PNG_BYTES = 4 * WIDTH * HEIGHT + 65536
@@ -163,10 +165,60 @@ def _video_probe(ffmpeg, ffprobe, filename):
             "last_normalized_pts_s": str(pts[-1]), "duration_s": str(duration), "ordered_grid_exact": True}
 
 
+def _same_cli_tap(renderer, source, where):
+    """Execute the exact role CLI as __main__, hashing only the original bytes it streams."""
+    original = renderer._captures
+    observed = []
+    calls = 0
+
+    def tapped(cdp, pack, config, width, height, fps, start, count):
+        nonlocal calls
+        calls += 1
+        if calls != 1 or (pack, config, width, height, fps, start, count) != (
+                PACK, {"aspectRatio": ASPECT}, WIDTH, HEIGHT, FPS, START, FRAMES):
+            raise bench.BrokenEvidence("same-CLI tap captured an unexpected fixture or retry")
+        with closing(original(cdp, pack, config, width, height, fps, start, count)) as frames:
+            for png in frames:
+                if len(observed) >= FRAMES or not isinstance(png, bytes) or len(png) > MAX_PNG_BYTES:
+                    raise bench.BrokenEvidence("same-CLI capture bound violated")
+                observed.append(_digest(png))
+                yield png  # Same reference and order; no PNG decode, wait, write, duplication or replacement.
+
+    with tempfile.TemporaryDirectory(prefix="same_cli_tap_", dir=where) as tmp:
+        output = Path(tmp) / "render.mp4"
+        options = [part for key, value in FIXTURE.items()
+                   for part in ("--" + key.replace("_", "-"), str(value))]
+        argv = sys.argv
+        stdout = io.StringIO()
+        renderer._captures = tapped
+        try:
+            sys.argv = [str(source / bench.CLI), "render-pack", *options, "--out", str(output)]
+            with redirect_stdout(stdout):
+                try:
+                    runpy.run_path(sys.argv[0], run_name="__main__")
+                except SystemExit as exc:
+                    if exc.code not in (None, 0):
+                        raise bench.BrokenEvidence("tapped production CLI did not complete") from None
+        finally:
+            renderer._captures = original
+            sys.argv = argv
+        expected = {key: val for key, val in FIXTURE.items() if key != "aspect_ratio"}
+        result = json.loads(stdout.getvalue())
+        if (calls != 1 or len(observed) != FRAMES or result.get("codec") != "libx264"
+                or any(result.get(key) != val for key, val in expected.items())
+                or result.get("output") != str(output) or not output.is_file()):
+            raise bench.BrokenEvidence("invalid production CLI result for same-CLI tap")
+        ffmpeg = os.environ["FLOW_FFMPEG_BIN"]
+        ffprobe = os.environ["FLOW_G4_DRIFT_FFPROBE"]
+        video = _video_probe(ffmpeg, ffprobe, output)
+        repeat = _video_probe(ffmpeg, ffprobe, output)
+    return {"original_png": observed, "video": video, "repeat_decode_exact": video == repeat}
+
+
 def _worker(role, mode):
     where = Path.cwd().resolve()
     if (os.environ.get("FLOW_G4_DRIFT_INTERNAL") != "1" or where == bench.PROJECT
-            or role not in {"g1", "candidate"} or mode not in {"ordinary", "paint", "duplicate"}):
+            or role not in {"g1", "candidate"} or mode not in {"ordinary", "paint", "duplicate", "same_cli_tap"}):
         raise bench.BrokenEvidence("invalid isolated diagnostic worker")
     source = where / "g1" if role == "g1" else bench.PROJECT
     sys.path.insert(0, str(source / "skills" / "flow-director"))
@@ -174,6 +226,8 @@ def _worker(role, mode):
 
     if not Path(renderer.__file__).resolve().is_relative_to(source):
         raise bench.BrokenEvidence("diagnostic imported the wrong renderer")
+    if mode == "same_cli_tap":
+        return _same_cli_tap(renderer, source, where)
     t0 = time.perf_counter_ns()
     if mode == "duplicate":
         ffmpeg = os.environ["FLOW_FFMPEG_BIN"]
@@ -263,7 +317,43 @@ def _last_report(trials, duplicate):
             }}
 
 
-def diagnostic():
+def _same_cli_results(cwd, env):
+    orders = (("g1", "candidate"), ("candidate", "g1"))
+    rows = {role: [] for role in orders[0]}
+    for order in orders:
+        for role in order:
+            rows[role].append(_run_worker(role, "same_cli_tap", cwd, env))
+
+    def comparison(a, b):
+        png_diff = _differences(a["original_png"], b["original_png"])
+        decoded_diff = _differences(a["video"]["decoded"], b["video"]["decoded"])
+        return {
+            "same_original_png": not png_diff,
+            "different_png_frames": len(png_diff),
+            "first_png_mismatch": png_diff[0] if png_diff else None,
+            "same_decoded_frames": not decoded_diff,
+            "different_decoded_frames": len(decoded_diff),
+            "first_decoded_mismatch": decoded_diff[0] if decoded_diff else None,
+            "same_mp4_bytes": a["video"]["mp4_sha256"] == b["video"]["mp4_sha256"],
+        }
+
+    return {
+        "repeat_order": orders, "repeats_per_arm": len(orders),
+        "untimed": True, "png_hash_only_before_encode": True,
+        "within_role": {role: comparison(*trials) for role, trials in rows.items()},
+        "same_pair_across_roles": [comparison(a, b) for a, b in zip(rows["g1"], rows["candidate"])],
+        "roles": {
+            role: [{
+                "ordered_original_png_sha256": _ordered_digest(trial["original_png"]),
+                "ordered_decoded_framehash_sha256": _ordered_digest(trial["video"]["decoded"]),
+                "same_file_repeat_decode_exact": trial["repeat_decode_exact"],
+                "video_metadata": {k: v for k, v in trial["video"].items() if k != "decoded"},
+            } for trial in trials] for role, trials in rows.items()
+        },
+    }
+
+
+def diagnostic(*, same_cli_tap=False):
     if os.name != "posix":
         raise bench.EvidenceUnavailable("diagnostic requires an isolated POSIX worker group")
     browser = bench._system_binary(("google-chrome-stable", "google-chrome", "chromium", "chromium-browser",
@@ -301,6 +391,10 @@ def diagnostic():
         versions = {"browser": bench._version(browser, "--version", env, cwd),
                     "ffmpeg": bench._version(ffmpeg, "-version", env, cwd),
                     "ffprobe": bench._version(ffprobe, "-version", env, cwd)}
+        if same_cli_tap:
+            return {"status": "same_cli_tap_observed", "fixture": FIXTURE, "fixture_git_tree": roots[0],
+                    "g1_commit": bench.G1, "candidate_commit": candidate, "environment": versions,
+                    "timed_benchmark_unchanged": True, **_same_cli_results(cwd, env)}
         trials = {case: [] for case in CASES}
         order = list(CASES)
         for attempt in range(TRIALS):
@@ -319,17 +413,19 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == "_worker":
         print(json.dumps(_worker(sys.argv[2], sys.argv[3]), sort_keys=True), flush=True)
         return 0
-    if len(sys.argv) != 1:
+    flags = sys.argv[1:]
+    if flags not in ([], ["--same-cli-tap"]):
         return 2
+    tap = bool(flags)
     try:
-        report = diagnostic()
+        report = diagnostic(same_cli_tap=tap)
     except bench.EvidenceUnavailable as exc:
         report = {"status": "unverified", "reason": str(exc), "timed_benchmark_unchanged": True}
     except bench.BrokenEvidence as exc:
         report = {"status": "invalid_evidence", "reason": str(exc), "timed_benchmark_unchanged": True}
     except (ArithmeticError, OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
         report = {"status": "invalid_evidence", "reason_type": type(exc).__name__, "timed_benchmark_unchanged": True}
-    print(MARKER + json.dumps(report, sort_keys=True), flush=True)
+    print((TAP_MARKER if tap else MARKER) + json.dumps(report, sort_keys=True), flush=True)
     return int(report["status"] == "invalid_evidence")
 
 
