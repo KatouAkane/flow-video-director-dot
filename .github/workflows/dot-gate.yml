@@ -44,10 +44,36 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
           npm run flow:check
+      - name: Build one bounded public scene draft asset pair
+        if: ${{ github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g7-scene-draft-preview' && github.event.before == 'c1b69437db04e3f5dfc3b9726bdbc983401b583f' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== 'KatouAkane/flow-video-director-dot' || process.env.GITHUB_EVENT_NAME !== 'push' || process.env.GITHUB_REF !== 'refs/heads/dot/g7-scene-draft-preview' || event.ref !== process.env.GITHUB_REF || event.after !== process.env.GITHUB_SHA || event.before !== 'c1b69437db04e3f5dfc3b9726bdbc983401b583f') throw Error('Unexpected exact scene-draft build source');
+          NODE
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run flow:types
+          npm run flow:build
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const js = readFileSync('skills/flow-director/studio_web/dist/board.js');
+          const css = readFileSync('skills/flow-director/studio_web/dist/board.css');
+          const max = [65536, 16384];
+          for (const [i, bytes] of [js, css].entries()) if (!bytes.length || bytes.length > max[i] || !Buffer.from(bytes.toString('utf8'),'utf8').equals(bytes)) throw Error('Canonical Board asset exceeds UTF-8 byte budget');
+          const encoded = Buffer.concat([js,css]).toString('base64');
+          const chunks = encoded.match(/.{1,3072}/g);
+          if (!chunks || chunks.length > 36 || encoded.length > 110 * 1024) throw Error('Canonical Board pair exceeds bounded transfer');
+          const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+          console.log('FLOW_GRAPH_BUILD_V1 ' + process.env.GITHUB_SHA + ' ' + js.length + ' ' + sha(js) + ' ' + css.length + ' ' + sha(css) + ' ' + chunks.length + ' ' + encoded.length);
+          for (const [i, chunk] of chunks.entries()) console.log('FLOW_GRAPH_CHUNK_V1 ' + String(i).padStart(2,'0') + ' ' + chunk);
+          NODE
       - name: Run python3 -B scripts/check_portable.py
         env:
           FLOW_G4_VISUAL_REQUIRED: ${{ (github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
-          FLOW_G7_LOCAL_BOARD_REQUIRED: ${{ (github.repository == 'KatouAkane/flow-video-director-dot' && ((github.event_name == 'push' && github.ref == 'refs/heads/dot/g7-flow-f1f2') || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dot/g7-flow-f1f2' && github.event.pull_request.head.repo.full_name == github.repository))) && '1' || '0' }}
+          FLOW_G7_LOCAL_BOARD_REQUIRED: ${{ (((github.repository == 'KatouAkane/flow-video-director-dot' && ((github.event_name == 'push' && github.ref == 'refs/heads/dot/g7-flow-f1f2') || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'dot/g7-flow-f1f2' && github.event.pull_request.head.repo.full_name == github.repository)))) || (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g7-scene-draft-preview')) && '1' || '0' }}
+          FLOW_G7_SCENE_DRAFT_REQUIRED: ${{ (github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g7-scene-draft-preview') && '1' || '0' }}
         run: python3 -B scripts/check_portable.py
       - name: Flow F0 paired renderer benchmark
         if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
