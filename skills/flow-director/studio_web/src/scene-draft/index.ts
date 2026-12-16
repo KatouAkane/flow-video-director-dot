@@ -3,7 +3,6 @@ type XYZ = [number, number, number];
 type Ease = [number, number, number, number];
 type Key = { ms: number; pose: XYZ; ease: Ease };
 const endMs = 3000;
-const ns = "http://www.w3.org/2000/svg";
 const graphW = 320, graphH = 112, pad = 10;
 const initial = (): Key[] => [
   { ms: 0, pose: [0, 0, 36], ease: [1, 0, 1, 0] },
@@ -38,8 +37,10 @@ function sample(keys: Key[], frame: number, fps: 50 | 60): { pose: XYZ; ratio: n
 
 export function bindSceneDraft(root: Document): void {
   const anchor = root.querySelector(".panel.reel"), activeView = root.defaultView;
-  if (!anchor || !activeView || root.getElementById("flow-scene-draft")) return;
-  const view: Window = activeView;
+  // The server always supplies this native branding icon; borrow its DOM namespace.
+  const boardIconNamespace = root.querySelector(".brand > svg.icon")?.namespaceURI;
+  if (!anchor || !activeView || !boardIconNamespace || root.getElementById("flow-scene-draft")) return;
+  const view: Window = activeView, ns: string = boardIconNamespace;
   function el<K extends keyof HTMLElementTagNameMap>(into: Element, tag: K, text = ""): HTMLElementTagNameMap[K] {
     const made = root.createElement(tag);
     if (text) made.textContent = text;
@@ -47,7 +48,7 @@ export function bindSceneDraft(root: Document): void {
     return made;
   }
   function svg<K extends keyof SVGElementTagNameMap>(into: Element, tag: K, attrs: Record<string, string>): SVGElementTagNameMap[K] {
-    const made = root.createElementNS(ns, tag);
+    const made = root.createElementNS(ns, tag) as SVGElementTagNameMap[K];
     for (const [key, value] of Object.entries(attrs)) made.setAttribute(key, value);
     into.append(made);
     return made;
