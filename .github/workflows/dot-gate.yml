@@ -40,13 +40,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python3 -m pip install --upgrade pip pillow numpy
       - name: Typecheck and verify the shipped Flow frontend bytes
-        if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ (github.event_name == 'push' && github.repository == 'KatouAkane/flow-video-director-dot' && github.ref == 'refs/heads/dot/g7-flow-board-assets') || github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
           npm run flow:check
       - name: Run python3 -B scripts/check_portable.py
         env:
           FLOW_G4_VISUAL_REQUIRED: ${{ (github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+          FLOW_G7_LOCAL_BOARD_REQUIRED: ${{ (github.event_name == 'push' && github.repository == 'KatouAkane/flow-video-director-dot' && github.ref == 'refs/heads/dot/g7-flow-board-assets') && '1' || '0' }}
         run: python3 -B scripts/check_portable.py
       - name: Flow F0 paired renderer benchmark
         if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -54,56 +55,3 @@ jobs:
       - name: Flow F0 renderer repeatability diagnosis
         if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: python3 -B scripts/diagnose_pack_renderer_drift.py
-
-  g7-board-transfer:
-    if: ${{ github.event_name == 'push' && github.repository == 'KatouAkane/flow-video-director-dot' && github.ref == 'refs/heads/dot/g7-flow-board-assets' && github.event.before == 'c3b137913f15ca983142e4d3c8bf66b588f7b22f' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 3
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Build and verify two public generated Board files
-        run: |
-          test "$(git rev-parse HEAD^)" = c3b137913f15ca983142e4d3c8bf66b588f7b22f
-          test "$(git rev-parse HEAD^^)" = 7c2d94a515144b9d3995fd7709701c8a348837a4
-          test "$(git cat-file -p HEAD^^ | sed -n 's/^parent //p')" = f9deb93339f1b34e8e53d6d77107e13703b2c91c
-          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = .github/workflows/dot-gate.yml
-          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
-          npm run flow:build
-          npm run flow:check
-      - name: Transfer only verified public Board bytes
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync, lstatSync } from 'node:fs';
-          import { createHash } from 'node:crypto';
-          const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-          const expected = {"board.js":[50643,"784e86876e2aae3f90444d458fd0283e856d9507f11bd850cc250b034afb5d78","e361597f03757bfbff07b2093b30d29a509a805ea25ed4cb8273b75f847b7caa"],"board.css":[15130,"f71c8c13e39876e3e23783f99f6bc0d7ad5b86900d886968061211824a1d9d38","33cefe92996ddc8c93277143fb8adfa44fcfa9571c6880e2649eee6a5224bbab"]};
-          const source = 'c0a8435b47c2f923d890024c5813f5a58c3c2d103f818c9b73dd41cc6a23063c';
-          const sourceCommit = 'f9deb93339f1b34e8e53d6d77107e13703b2c91c';
-          const entries = Object.entries(expected).map(([name, [size, sha256, payload]]) => {
-            const path = 'skills/flow-director/studio_web/dist/' + name;
-            const st = lstatSync(path);
-            if (!st.isFile() || st.size !== size) throw new Error('G7 public Board file size changed');
-            const bytes = readFileSync(path);
-            const header = Buffer.from('/* flow-board-v1 source=' + source + ' payload=' + payload + ' */\n');
-            if (bytes.length !== size || hash(bytes) !== sha256 || !bytes.subarray(0, header.length).equals(header)
-                || hash(bytes.subarray(header.length)) !== payload) throw new Error('G7 public Board digest changed');
-            new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-            const chunks = bytes.toString('base64').match(/.{1,3072}/g);
-            return {name, size, source, sourceCommit, sha256, payload, buildHead: process.env.GITHUB_SHA, chunks};
-          });
-          const total = entries.reduce((sum, entry) => sum + entry.chunks.join('').length, 0);
-          if (total !== 87700 || total >= 90 * 1024) throw new Error('Unexpected G7 public Board transfer bounds');
-          for (const {chunks, ...receipt} of entries) {
-            console.log('FLOW_G7_PUBLIC_META ' + JSON.stringify({...receipt, chunks: chunks.length}));
-            for (const [i, chunk] of chunks.entries()) {
-              console.log('FLOW_G7_PUBLIC_CHUNK ' + receipt.name + ' ' + (i + 1) + '/' + chunks.length + ' ' + chunk);
-            }
-          }
-          console.log('FLOW_G7_PUBLIC_END two_files total_base64=' + total);
-          NODE
