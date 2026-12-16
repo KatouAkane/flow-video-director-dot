@@ -44,7 +44,7 @@ def type_number(cdp, query, value):
 def drag_curve(cdp):
     points = js(cdp, r"""(() => {
       const g=document.querySelector('#flow-scene-draft [data-role=curve]');
-      g.scrollIntoView({block:'center'});const c=g.querySelector('circle'),mat=g.getScreenCTM();
+      g.scrollIntoView({block:'center'});const c=g.querySelector('[data-handle="0"]'),mat=g.getScreenCTM();
       const start=new DOMPoint(+c.getAttribute('cx'),+c.getAttribute('cy')).matrixTransform(mat);
       const end=new DOMPoint(224,73).matrixTransform(mat);
       return [{x:start.x,y:start.y},{x:end.x,y:end.y}];
