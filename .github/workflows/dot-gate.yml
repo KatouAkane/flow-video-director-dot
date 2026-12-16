@@ -51,3 +51,40 @@ jobs:
       - name: Flow F0 renderer repeatability diagnosis
         if: ${{ github.ref == 'refs/heads/dot/g4-flow-f0' || (github.event_name == 'pull_request' && github.head_ref == 'dot/g4-flow-f0' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: python3 -B scripts/diagnose_pack_renderer_drift.py
+      - name: Stage exact radius-compatible board bytes in system temp
+        id: anchor_stage
+        if: >-
+          ${{ !cancelled() && github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-anchor-assets' && github.event.head_commit.message == 'ci(g4): stage radius-compatible board' }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm run flow:types
+          umask 077
+          stage="$RUNNER_TEMP/flow-anchor-stage"
+          mkdir -- "$stage"
+          mkdir -p -- "$stage/scripts" "$stage/skills/flow-director/studio_web"
+          cp -- package.json package-lock.json "$stage/"
+          cp -- scripts/build_flow_board.mjs "$stage/scripts/"
+          cp -- skills/flow-director/studio_web/tsconfig.json "$stage/skills/flow-director/studio_web/"
+          cp -R -- skills/flow-director/studio_web/src "$stage/skills/flow-director/studio_web/"
+          ln -s -- "$GITHUB_WORKSPACE/node_modules" "$stage/node_modules"
+          node "$stage/scripts/build_flow_board.mjs" --write
+          test "$(wc -c < "$stage/skills/flow-director/studio_web/dist/board.js")" -le 65536
+          test "$(wc -c < "$stage/skills/flow-director/studio_web/dist/board.css")" -le 32768
+      - name: Transfer exact raw radius-compatible board classic script
+        if: >-
+          ${{ !cancelled() && steps.anchor_stage.outcome == 'success' && github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-anchor-assets' && github.event.head_commit.message == 'ci(g4): stage radius-compatible board' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/flow-anchor-stage/skills/flow-director/studio_web/dist/board.js
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+      - name: Transfer exact raw radius-compatible board stylesheet
+        if: >-
+          ${{ !cancelled() && steps.anchor_stage.outcome == 'success' && github.repository == 'KatouAkane/flow-video-director-dot' && github.event_name == 'push' && github.ref == 'refs/heads/dot/g4-f0-anchor-assets' && github.event.head_commit.message == 'ci(g4): stage radius-compatible board' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/flow-anchor-stage/skills/flow-director/studio_web/dist/board.css
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
