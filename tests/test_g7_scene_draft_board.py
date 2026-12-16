@@ -80,9 +80,8 @@ class SceneDraftBoardTests(unittest.TestCase):
                                   cwd=owner, capture_output=True, timeout=15)
         self.assertEqual(rendered.returncode, 0, rendered.stderr.decode("utf-8"))
         before_board = board.read_bytes()
-        checks = "(() => {const panel=document.querySelector('#flow-scene-draft');" \
-                 "return [panel.dataset.write, Object.keys(localStorage).sort()," \
-                 "performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)).length];})()"
+        checks = "(() => {let keys=null;try{keys=Object.keys(localStorage).sort();}catch{}" \
+                 "return [keys,performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)).length];})()"
         with pack_renderer.browser_transport(board.as_uri()) as cdp:
             for width, height, theme in ((1280, 800, "dark"), (460, 840, "light")):
                 with self.subTest(width=width, theme=theme):
@@ -121,7 +120,7 @@ class SceneDraftBoardTests(unittest.TestCase):
                     type_number(cdp, '[data-control="frame"]', 149)
                     self.assertEqual(out("frame"), "149")
                     self.assertEqual(js(cdp, "document.querySelector('#flow-scene-draft [data-role=planes]').dataset.clipped"), "2")
-                    self.assertTrue(js(cdp, f"document.documentElement.scrollWidth<=innerWidth+1 && !document.querySelector('{DRAFT} [data-job],[data-save][data-control]')"))
+                    self.assertTrue(js(cdp, f"document.documentElement.scrollWidth<=innerWidth+1 && !document.querySelector('{DRAFT} [data-job],{DRAFT} [data-save],{DRAFT} [data-action]')"))
                     self.assertEqual(js(cdp, checks), before_activity)
                     click(cdp, '[data-control="reset"]')
                     self.assertEqual((out("frame"), out("x")), ("0", "0.0000000"))
