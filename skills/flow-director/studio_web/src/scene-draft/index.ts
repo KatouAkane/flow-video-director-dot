@@ -96,6 +96,10 @@ export function bindSceneDraft(root: Document): void {
   graph.style.touchAction = "none";
   const trace = svg(graph, "path", { fill: "none", stroke: "var(--text)", "stroke-width": "2" });
   const grab = [svg(graph, "circle", { r: "8", fill: "var(--text)" }), svg(graph, "circle", { r: "8", fill: "var(--text)" })];
+  // Paint the first draggable handle above its peer when their draft positions coincide.
+  grab[0].dataset.handle = "0";
+  grab[1].dataset.handle = "1";
+  graph.append(grab[0]);
   const projection = svg(panel, "svg", { viewBox: "0 0 320 180", width: "100%", height: "180",
     role: "img", "aria-label": "2.5D 视差示意，不是渲染成片" });
   projection.dataset.role = "planes";
