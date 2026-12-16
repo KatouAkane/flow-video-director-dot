@@ -8,7 +8,7 @@ const graphW = 320, graphH = 112, pad = 10;
 const initial = (): Key[] => [
   { ms: 0, pose: [0, 0, 36], ease: [1, 0, 1, 0] },
   { ms: 2400, pose: [8, 0, 36], ease: [.25, .1, .25, 1] },
-  { ms: endMs, pose: [12, 2, 26], ease: [0, 0, 1, 1] },
+  { ms: endMs, pose: [12, 2, 24], ease: [0, 0, 1, 1] },
 ];
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const axis = (a: number, b: number, u: number) => {
@@ -37,8 +37,9 @@ function sample(keys: Key[], frame: number, fps: 50 | 60): { pose: XYZ; ratio: n
 }
 
 export function bindSceneDraft(root: Document): void {
-  const anchor = root.querySelector(".panel.reel"), view = root.defaultView;
-  if (!anchor || !view || root.getElementById("flow-scene-draft")) return;
+  const anchor = root.querySelector(".panel.reel"), activeView = root.defaultView;
+  if (!anchor || !activeView || root.getElementById("flow-scene-draft")) return;
+  const view: Window = activeView;
   function el<K extends keyof HTMLElementTagNameMap>(into: Element, tag: K, text = ""): HTMLElementTagNameMap[K] {
     const made = root.createElement(tag);
     if (text) made.textContent = text;
