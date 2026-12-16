@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from support import ROOT
 from scripts import pack_renderer
-from test_g4_board_visual import js, wait_for
+from test_g4_board_visual import FlowG4BoardVisual, js, wait_for
 
 WEB = ROOT / "skills/flow-director/studio_web"
 CLI = ROOT / "skills/flow-director/scripts/director_cli.py"
@@ -82,6 +82,7 @@ class SceneDraftBoardTests(unittest.TestCase):
         before_board = board.read_bytes()
         checks = "(() => {let keys=null;try{keys=Object.keys(localStorage).sort();}catch{}" \
                  "return [keys,performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)).length];})()"
+        fully_verified = 0
         with pack_renderer.browser_transport(board.as_uri()) as cdp:
             for width, height, theme in ((1280, 800, "dark"), (460, 840, "light")):
                 with self.subTest(width=width, theme=theme):
@@ -93,8 +94,11 @@ class SceneDraftBoardTests(unittest.TestCase):
                     self.assertIn("仅预览/不保存", js(cdp, f"document.querySelector('{DRAFT} summary').textContent"))
                     self.assertFalse(js(cdp, f"document.querySelector('{DRAFT}').open"))
                     before_activity = js(cdp, checks)
+                    cdp.call("Page.bringToFront")
+                    summary = f"document.querySelector('{DRAFT} summary')"
                     focus(cdp, DRAFT + " summary")
-                    key(cdp, "Enter", code="Enter", windowsVirtualKeyCode=13)
+                    self.assertTrue(js(cdp, f"document.hasFocus() && document.activeElement==={summary}"))
+                    FlowG4BoardVisual.key(cdp, " ", 32, physical="Space")
                     wait_for(cdp, f"document.querySelector('{DRAFT}').open", "keyboard open")
                     type_number(cdp, '[data-control="frame"]', 126)
                     out = lambda key: js(cdp, f"document.querySelector('{DRAFT} [data-role=frame-readout]').dataset.{key}")
@@ -128,9 +132,11 @@ class SceneDraftBoardTests(unittest.TestCase):
                     wait_for(cdp, f"!!document.querySelector('{DRAFT}')", "fresh panel")
                     self.assertFalse(js(cdp, f"document.querySelector('{DRAFT}').open"))
                     self.assertEqual(out("frame"), "0")
+                    fully_verified += 1
         self.assertEqual(source.read_bytes(), before_source)
         self.assertEqual(board.read_bytes(), before_board)
-        print("FLOW_G7_SCENE_DRAFT chromium=true keyboard=true pointer=true invert_x=true exact_frames=true offline=true no_save=true", flush=True)
+        if fully_verified == 2:
+            print("FLOW_G7_SCENE_DRAFT chromium=true keyboard=true pointer=true invert_x=true exact_frames=true offline=true no_save=true", flush=True)
 
 
 if __name__ == "__main__":
