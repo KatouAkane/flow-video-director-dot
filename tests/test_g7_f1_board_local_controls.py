@@ -147,9 +147,14 @@ class F1Pack04BoardLocalControlsTests(unittest.TestCase):
             click(cdp, "f1-high")
             state(cdp, "f1", "approved")
             self.assertEqual(opted.synthetic_routes.count(("POST", "/api/f1/manual")), 3)
-            js(cdp, "(() => {document.addEventListener('click',e=>{const a=e.target.closest('a[download]');"
+            # The real Board CSP deliberately disallows fetch(blob:). Observe the exact download Blob
+            # before its fixed-name anchor consumes the object URL, without changing production policy.
+            js(cdp, "(() => {const nativeCreate=URL.createObjectURL.bind(URL);const blobs=new Map();"
+               "URL.createObjectURL=blob=>{const u=nativeCreate(blob);blobs.set(u,blob);return u;};"
+               "document.addEventListener('click',e=>{const a=e.target.closest('a[download]');"
                "if(!a||a.download!=='flow_ingredients.zip'||!a.href.startsWith('blob:'))return;e.preventDefault();"
-               "fetch(a.href).then(r=>r.arrayBuffer()).then(b=>{window.syntheticZip=btoa(String.fromCharCode(...new Uint8Array(b)));});"
+               "const b=blobs.get(a.href);if(!(b instanceof Blob)||b.type!=='application/zip')return;"
+               "b.arrayBuffer().then(v=>{window.syntheticZip=btoa(String.fromCharCode(...new Uint8Array(v)));});"
                "},true);return true;})()")
             click(cdp, "f1-zip")
             state(cdp, "f1", "downloaded")
