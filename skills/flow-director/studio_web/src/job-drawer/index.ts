@@ -39,10 +39,13 @@ export function createJobDrawer(options: JobDrawerOptions) {
     let job: ActiveJob = initial;
     jobBar.hidden = false;
     do {
-      const pct = job.progress_pct ?? 0;
+      const pct = job.progress_pct;
+      const progress = must<HTMLProgressElement>(jobBar, "progress");
+      must(root, "#tasks").hidden = false;
       must(jobBar, "span").textContent = job.action + " · " + (job.stage || "queued");
-      must<HTMLProgressElement>(jobBar, "progress").value = pct;
-      must(jobBar, "output").textContent = pct + "% · " + ((performance.now() - started) / 1000).toFixed(1) + " s";
+      if (pct == null) progress.removeAttribute("value");
+      else progress.value = pct;
+      must(jobBar, "output").textContent = (pct == null ? "" : pct + "% · ") + ((performance.now() - started) / 1000).toFixed(1) + " s";
       jobBar.classList.toggle("bad", job.status === "failed");
       if (job.status === "failed") throw new Error(job.error);
       if (job.status === "succeeded") return job.result;
@@ -85,6 +88,8 @@ export function createJobDrawer(options: JobDrawerOptions) {
       }
     } else {
       const path = "path" in result ? result.path : undefined;
+      if (action === "export-draft") must(root, "#receipt").textContent =
+        "已生成剪映草稿 · jianying_draft · 导入待确认";
       flash(path ? "已交付 · " + path : action + " 已完成", 8500);
     }
   }
@@ -126,7 +131,24 @@ export function createJobDrawer(options: JobDrawerOptions) {
     const secret = must<HTMLInputElement>(root, "#secret");
     let cloudBusy = false;
 
+    const timer = must(root, "#timer"), environment = must(root, "#env");
+    let since = NaN, connected = false;
+    function tick(): void {
+      if (!Number.isFinite(since)) return;
+      timer.hidden = false;
+      timer.textContent = (connected ? "" : "已断开 · 未确认销毁 · ") + "本次连接已计时 "
+        + Math.max(0, Math.floor((Date.now() - since) / 60000)) + " 分钟 · 断开后云端仍计费";
+    }
+    view?.setInterval(tick, 15000);
     function cloudState(state: CloudStatus): void {
+      connected = state.connected;
+      environment.classList.toggle("connected", connected);
+      environment.textContent = connected ? "已连接" : "未连接";
+      if (state.connected_since_iso) since = Date.parse(state.connected_since_iso);
+      if (state.destroyed) since = NaN;
+      timer.hidden = false;
+      timer.textContent = state.destroyed ? "已收到实例销毁回执" : "计时未采集 · 断开后云端仍计费";
+      tick();
       toggle.classList.toggle("connected", state.connected);
       must(root, "#cloud-status").textContent = state.connected
         ? state.gpu_tier + " · " + state.remote_host + " → " + state.listen_url + (state.drive_synced ? " · Drive 已连接" : "")
@@ -155,10 +177,16 @@ export function createJobDrawer(options: JobDrawerOptions) {
         }
       } catch (error) {
         flash(errorMessage(error), 8000);
-        if (action === "teardown") cloudState({ connected: false });
+        if (action !== "export-bundle") {
+          cloudState({ connected: false });
+          environment.textContent = "失联";
+          must(root, "#cloud-status").textContent = "连接状态未知，请核对云端实例或断开本机后重试。";
+          must<HTMLButtonElement>(root, "[data-cloud=disconnect]").disabled = false;
+        }
       } finally { cloudBusy = false; }
     }
 
+    view?.setInterval(() => { if (connected && !root.hidden) void manageCloud(); }, 30000);
     toggle.onclick = () => {
       cloud.hidden = !cloud.hidden;
       toggle.setAttribute("aria-expanded", String(!cloud.hidden));

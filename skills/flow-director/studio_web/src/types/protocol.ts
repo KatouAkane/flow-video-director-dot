@@ -24,6 +24,8 @@ export interface CloudStatus {
   remote_host?: string | null;
   gpu_tier?: string;
   drive_synced?: boolean;
+  connected_since_iso?: string | null;
+  destroyed?: boolean;
 }
 
 export interface Gate2Report {

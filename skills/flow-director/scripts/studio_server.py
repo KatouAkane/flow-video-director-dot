@@ -1,4 +1,5 @@
 """Local-only Studio. The browser selects actions and shot IDs, never filesystem paths."""
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -48,6 +49,8 @@ class Studio:
         self.plan = self.read_plan()
         self.universe = universe
         self.bridge = None
+        self.connected_since_iso = None
+        self.destroyed = False
         self.cloud_lock = threading.Lock()
         self.closed = False
         self.f1_manual = None if f1_source is None else ManualRuntime(self.root, self.source, f1_source)
@@ -80,6 +83,8 @@ class Studio:
                 info = bridge.health()
                 bridge.start()
                 self.bridge = bridge
+                self.connected_since_iso = datetime.now(timezone.utc).isoformat()
+                self.destroyed = False
             elif action == "disconnect":
                 self.disconnect()
             elif action == "teardown":
@@ -87,6 +92,10 @@ class Studio:
                     raise ValueError("请先连接云端")
                 try:
                     info = self.bridge.teardown()
+                    # Drive sync precedes unassign and is not a termination receipt.
+                    if info.get("destroyed") is True:
+                        self.destroyed = True
+                        self.connected_since_iso = None
                 finally:
                     self.disconnect()
             elif action == "status":
@@ -97,6 +106,7 @@ class Studio:
             return dict(connected=bool(self.bridge), listen_url=self.bridge.listen_url if self.bridge else None,
                         remote_host=urlsplit(self.bridge.remote_url).hostname if self.bridge else None,
                         gpu_tier=workspace.get("gpu_tier", "colab_l4"),
+                        connected_since_iso=self.connected_since_iso, destroyed=self.destroyed,
                         drive_synced=info.get("drive_synced") is True)
 
     def wireframe(self, sid):

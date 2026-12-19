@@ -249,5 +249,30 @@ class G22Fcpxml(unittest.TestCase):
             self.assertEqual({p.name for p in owner.iterdir()}, {"gen", "inputs", "editable"})
 
 
+class OfflineStructure(unittest.TestCase):
+    def test_reject_invalid_tree_and_discontinuous_clocks_without_dtd(self):
+        plan = dict(episode_id="review", duration_frames=12,
+                    cuts=[dict(cut_id=str(i), start_frame=i, end_frame=i+6, duration_frames=6)
+                          for i in (0, 6)])
+        xml = nle._xml(plan, SIZE, RATE)
+        nle.validate_xml(xml, plan, SIZE, RATE)
+        for old, new in [
+            (b'version="1.9"', b'version="1.8"'), (b'id="r4"', b'id="r3"'),
+            (b'ref="r2"', b'ref="r7"'), (b'format="r1"', b'format="r2"'),
+            (b'1/24s', b'1/25s'), (b'1/24s', b'1/0s'), (b'lane="-2"', b'lane="-1"'),
+            (b'offset="1/4s"', b'offset="0s"'), (b'start="1/4s"', b'start="1/48s"'),
+            (b'duration="1/2s"', b'duration="2s"'), (b'audioRate="24000"', b'audioRate="44100"'),
+            (b'</resources>', b'<asset id="r7"/></resources>'), (b'./V3_FX.mov', b'../V3_FX.mov'),
+            (b'ref="r6"', b'ref="r5"'), (b'</spine>', b'<gap/></spine>'),
+        ]:
+            with self.subTest(old=old, new=new):
+                self.assertIn(old, xml)
+                with self.assertRaises(io.EvidenceError):
+                    nle.validate_xml(xml.replace(old, new, 1), plan, SIZE, RATE)
+        plan["cuts"][1]["start_frame"] = 5
+        with self.assertRaises(io.EvidenceError):
+            nle.validate_xml(nle._xml(plan, SIZE, RATE), plan, SIZE, RATE)
+
+
 if __name__ == "__main__":
     unittest.main()

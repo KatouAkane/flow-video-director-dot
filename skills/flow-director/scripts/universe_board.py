@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from html import escape
 from pathlib import Path
+import json
 import os
 import stat
 import sys
@@ -68,7 +69,9 @@ def render_universe_panel(episode: Episode) -> tuple[str, str]:
              if cut.axis_warning == AXIS_WARNING else '<small>轴线未标记</small>')
         status = ('<small class="universe-hit">缓存已核验</small>'
                   if jobs[cut.cut_id].reuse_sha256 is not None else '<small>待渲染</small>')
-        rows.append(f'<li class="universe-cut"><strong>{escape(cut.cut_id)}</strong>'
+        deps = escape(json.dumps([dep for _, dep in cut.dependencies]))
+        rows.append(f'<li class="universe-cut" data-deps="{deps}" data-frame="{cut.start_frame}">'
+                    f'<strong>{escape(cut.cut_id)}</strong>'
                     f'<span class="universe-time">{_timecode(cut.start_frame)} — '
                     f'{_timecode(cut.end_frame)}</span><small>{tiers[cut.tier]}</small>'
                     f'{w}{status}</li>')

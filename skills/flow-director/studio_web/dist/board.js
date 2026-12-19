@@ -1,4 +1,4 @@
-/* flow-board-v1 source=0df875bbf1e395d16d4a339b74102df455f56144f2d23863556ebd135de5c1a0 payload=9fa4b5a7e8e96705713719b5fde000de531cf088a1cf340b8b42f610e7172c88 */
+/* flow-board-v1 source=cbb37ef4ce8eee80070f99d8a55a36ef0d6e61070e523376627218f71fc37169 payload=dd133e0d681db1ab2d72a230e5de1a989924890196b43446d0817a446950841f */
 "use strict";
 "use strict";
 (() => {
@@ -16,6 +16,475 @@
   }
   function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
+  }
+
+  // skills/flow-director/studio_web/src/delivery.ts
+  var roles = ["V1_BG", "V2_Char", "V3_FX", "A1_BGM_Ducked", "A2_Dialogue"];
+  var files = ["V1_BG.mp4", "V2_Char.mov", "V3_FX.mov", "A1_BGM_Ducked.wav", "A2_Dialogue.wav"];
+  var labels = ["背景", "角色 · 透明", "特效 · 透明", "配乐 · 闪避需试听", "对白"];
+  async function digest(file) {
+    const bytes = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  function bindDelivery(root, cards, live, show) {
+    const missing = must(root, "#missing"), output = must(root, "#report");
+    const input = must(root, "#package");
+    function refresh() {
+      const absent = cards.filter((c) => !c.dataset.mediaKey && !c.classList.contains("code_motion_card") && !c.classList.contains("static_4k_brand"));
+      missing.textContent = !live ? "离线 · 入箱情况未采集，可在下方查看命令。" : absent.length ? "待补入箱视频 · 点镜号定位 " : "没有待补的入箱视频，导出时再核对素材。";
+      if (live) for (const card of absent) {
+        const button = root.createElement("button");
+        button.textContent = card.dataset.shotCard;
+        button.onclick = () => {
+          must(root, '[data-panel="delivery"]').click();
+          show(card);
+        };
+        missing.append(button);
+      }
+    }
+    root.addEventListener("media-update", refresh);
+    refresh();
+    output.textContent = files.map((name, i) => labels[i] + " · " + name + " · 未检查").join("\n");
+    let ticket = 0;
+    input.onchange = async () => {
+      const generation = ++ticket;
+      const selected = Array.from(input.files || []);
+      const lookup = (name) => selected.find((f) => f.name === name);
+      const report = lookup("fcpxml_report.json"), xml = lookup("edit.fcpxml");
+      const missingFiles = ["fcpxml_report.json", "edit.fcpxml", ...files].filter((n) => !lookup(n));
+      if (!report || !xml || missingFiles.length) {
+        output.textContent = "缺少 " + missingFiles.join("、");
+        return;
+      }
+      output.textContent = "正在核对本地文件…";
+      try {
+        if (selected.length !== 7 || report.size > 1048576 || xml.size > 4194304) throw Error();
+        const r = JSON.parse(await report.text());
+        if (r.schema_version !== "flow-fcpxml-evidence/1" || r.fcpxml_version !== "1.9" || r.fps !== 24 || !Number.isInteger(r.duration_frames) || r.duration_frames <= 0 || r.xml_sha256 !== await digest(xml)) throw Error();
+        const lines = [];
+        for (const [i, role] of roles.entries()) {
+          const t = r.tracks[role], file = lookup(files[i]);
+          if (!file.size || file.size > 18 * 1024 ** 2 || t.file !== file.name || t.frames !== r.duration_frames || t.lane !== [0, 1, 2, -1, -2][i] || t.file_sha256 !== await digest(file) || (i === 1 || i === 2) && !(t.transparent_pixels_present && t.visible_alpha_pixels_present) || i >= 3 && (![24e3, 48e3].includes(t.sample_rate) || t.sample_frames * 24 !== t.frames * t.sample_rate)) throw Error();
+          lines.push(labels[i] + " · " + file.name + " · " + (i < 3 ? "24 fps" : t.sample_rate + " Hz"));
+        }
+        if (ticket === generation) output.textContent = ["五轨与所选回执一致 · " + r.duration_frames + " 帧 · 未验证第三方导入", ...lines].join("\n");
+      } catch {
+        if (ticket === generation) output.textContent = "文件或回执不匹配，请重新导出并选择同一包的七份文件。";
+      }
+    };
+  }
+  function bindSheet(root, client, fps, flash) {
+    const modal = must(root, "#modal"), image = must(modal, "img");
+    const jumps = root.createElement("div");
+    jumps.className = "rail";
+    image.after(jumps);
+    let request = 0;
+    modal.addEventListener("close", () => {
+      request++;
+      jumps.replaceChildren();
+    });
+    modal.addEventListener("sheet-open", (e) => {
+      const card = e.detail;
+      const count2 = Number(card.dataset.frames), n = Math.min(count2, 12);
+      const key = card.dataset.mediaKey;
+      jumps.replaceChildren();
+      for (let i = 0; i < n; i++) {
+        const frame = Math.floor(i * (count2 - 1) / Math.max(1, n - 1));
+        const b = root.createElement("button");
+        b.textContent = i + 1 + " · " + (frame / fps).toFixed(2) + "s";
+        b.onclick = async () => {
+          const video = must(modal, "video");
+          try {
+            const ticket = ++request;
+            const pending = root.createElement("video");
+            pending.preload = "none";
+            await client.loadMedia(pending, "media", card.dataset.shotCard, "raw");
+            if (ticket !== request || !modal.open || card.dataset.mediaKey !== key || !b.isConnected) {
+              URL.revokeObjectURL(pending.src);
+              return;
+            }
+            if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+            video.src = pending.src;
+            video.currentTime = frame / fps;
+            image.hidden = true;
+            video.hidden = false;
+          } catch {
+            modal.close();
+            flash("未能打开原片，请检查入箱视频。");
+          }
+        };
+        jumps.append(b);
+      }
+      image.onclick = (e2) => {
+        const bounds = image.getBoundingClientRect();
+        const scale = Math.min(bounds.width / image.naturalWidth, bounds.height / image.naturalHeight);
+        const x = (e2.clientX - bounds.left - bounds.width / 2) / (scale * image.naturalWidth) + 0.5;
+        const y = (e2.clientY - bounds.top - bounds.height / 2) / (scale * image.naturalHeight) + 0.5;
+        const i = Math.floor(x * 4) + 4 * Math.floor(y * 3);
+        if (x >= 0 && y >= 0 && x < 1 && y < 1 && i < n) jumps.children[i].click();
+      };
+      for (const label of ["待审", "需修", "通过"]) {
+        const b = root.createElement("button");
+        b.textContent = label;
+        b.onclick = () => {
+          if (card.dataset.mediaKey !== key) return;
+          card.dataset.review = label;
+          root.dispatchEvent(new Event("review-update"));
+          must(card, "[data-sheet]").textContent = "接触表 · " + label;
+          modal.close();
+        };
+        jumps.append(b);
+      }
+    });
+  }
+
+  // skills/flow-director/studio_web/src/guidance.ts
+  function explainControls(root) {
+    const hint = must(root, "#hint");
+    const toggle = must(root, "#explain");
+    const notes = {
+      axis: "换到动作轴另一侧会对调左右。\n跨得越远，方向变化越明显。\n180° 规则 · 先试同侧机位。",
+      depth: "远近图层随镜头错开。\n焦距越长，边缘越容易出框。\n2.5D 视差 · 从 35 mm 开始。",
+      fps: "角色两帧一动，镜头每帧移动。\n增加角色帧数会让动作更连贯。\n12fps 芝居 / 24fps 运镜。",
+      tracks: "三层画面加两条声音可分开剪。\n增加配乐闪避会突出对白。\n五轨工程 · 推荐 24fps。"
+    };
+    let pinned = null;
+    const label = "选择镜头检查画面，或切换到舞台预演机位。";
+    function display(el) {
+      for (const b of all(root, "[data-help]")) b.setAttribute("aria-pressed", String(b === pinned));
+      const key = el?.dataset.help;
+      hint.textContent = key ? notes[key] : el?.closest("[data-cloud]") ? "断开本机不会停费。关机前先核对云端任务。" : el?.closest("#flow-scene-draft") ? "调整当前关键帧，拖动逐帧预览。重置草稿可恢复初始参数。" : el?.closest("#overview") ? "点击色带或输入镜号定位。选全部可清除筛选。" : el?.closest("#stage") ? "机位只在本页预演，点对照原版恢复原标记。" : el?.closest("[data-panel=cost]") ? "展开核对镜头、倍率和金额，批准不会开拍。" : el?.closest(".monitor") ? "拖动标记预演调整，保存前可先检查安全框。" : label;
+    }
+    for (const b of all(root, "[data-help]")) {
+      b.setAttribute("aria-label", notes[b.dataset.help].split("\n")[0]);
+      b.onclick = () => {
+        pinned = pinned === b ? null : b;
+        display(pinned);
+      };
+    }
+    for (const event of ["focusin", "pointerover", "pointerdown"]) root.addEventListener(event, (e) => {
+      if (!toggle.checked || pinned || !(e.target instanceof Element)) return;
+      const el = e.target.closest("button,input,select,summary,[role=slider]");
+      if (el) display(el);
+    });
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !root.querySelector("dialog[open]")) {
+        pinned = null;
+        display(null);
+      }
+    });
+    toggle.onchange = () => {
+      hint.hidden = !toggle.checked;
+      for (const b of all(root, "[data-help]")) b.hidden = hint.hidden;
+      pinned = null;
+      display(null);
+    };
+  }
+
+  // skills/flow-director/studio_web/src/desk.ts
+  function bindDesk(root, boot, cards, client, flash) {
+    const get = (selector) => must(root, selector);
+    const main = get("main"), hero = get("#hero"), shots = get("#shots"), band = get("#band");
+    const scene = must(root, "#flow-scene-draft");
+    const tabs = all(root, "[data-view]");
+    const filters = all(root, "#filters button");
+    const ordinal = must(root, "#ordinal");
+    const fold = must(root, "#fold");
+    fold.onclick = () => {
+      const folded = hero.classList.toggle("folded");
+      fold.setAttribute("aria-expanded", String(!folded));
+      fold.textContent = folded ? "展开监看" : "收起监看";
+    };
+    const primary = must(root, "#primary");
+    const q = boot.quote;
+    get("#price").textContent = [
+      q.totalFlowCredits + " 积分",
+      q.totalCny && "¥" + q.totalCny,
+      q.totalUsd && "$" + q.totalUsd
+    ].filter(Boolean).join(" · ");
+    get("#reuse").textContent = "零报价 " + q.items.filter((i) => !i.flow && !i.cny && !i.usd).length + " 镜";
+    if (client.enabled) get("#env").textContent = "连接中";
+    else get("#cloud-toggle").onclick = () => {
+      get("#cloud").hidden = !get("#cloud").hidden;
+    };
+    for (const button of all(root, "[data-panel],#more")) {
+      const panel = get("#" + (button.dataset.panel || "options"));
+      const peers = all(root, button.dataset.panel ? '[data-panel="' + panel.id + '"]' : "#more");
+      button.setAttribute("aria-controls", panel.id);
+      button.setAttribute("aria-expanded", "false");
+      button.onclick = () => {
+        panel.hidden = !panel.hidden;
+        peers.forEach((b) => b.setAttribute("aria-expanded", String(!panel.hidden)));
+        if (panel.id === "cost") must(panel, "details").open = true;
+        main.scrollTop = 0;
+      };
+    }
+    get("#tasks").onclick = () => get("#job-bar").scrollIntoView({ block: "center" });
+    const rows = all(root, "#flow-universe li");
+    const episode = rows.map((row) => {
+      const id2 = must(row, "strong").textContent;
+      return {
+        id: id2,
+        frame: Number(row.dataset.frame),
+        deps: JSON.parse(row.dataset.deps || "[]"),
+        warning: !!find(row, ".universe-warning"),
+        verified: !!find(row, ".universe-hit"),
+        card: cards.find((c) => c.dataset.shotCard === id2)
+      };
+    });
+    let seconds = 0;
+    const local = boot.shots.map((shot, i) => {
+      const frame = Math.round(seconds * boot.project.fps);
+      seconds += shot.durationSec;
+      return { id: shot.id, frame, deps: [], warning: false, verified: false, card: cards[i] };
+    });
+    const demo = Array.from({ length: 7 }, (_, i) => ({
+      id: String(i + 39).padStart(3, "0"),
+      frame: i * 72,
+      deps: i ? [String(i + 38).padStart(3, "0")] : [],
+      warning: i === 3,
+      verified: false
+    }));
+    let cuts = episode.length ? episode : local, index = 0, filter = 0, mode = "review";
+    const current = () => cuts[index];
+    const choices = /* @__PURE__ */ new Map();
+    const selected = (cut) => cut.card?.dataset.review === "通过";
+    const verified = (cut) => cuts === local ? selected(cut) : cut.verified;
+    const error = (cut) => cut.card?.dataset.review === "需修" || !!cut.card?.querySelector(".qa:not([hidden]) .bad");
+    const matches = (cut) => [true, cut.warning, !verified(cut), verified(cut), error(cut)][filter];
+    bindSheet(root, client, boot.project.fps, flash);
+    const thumbs = /* @__PURE__ */ new Map();
+    const statuses = ["待更新", "已核验"];
+    function thumbnail(cut, button) {
+      const card = cut.card;
+      const image = card && find(card, ".screen img:not(.onion-skin)");
+      if (card && !must(card, "[data-sheet]").hidden) {
+        let thumb = thumbs.get(card);
+        if (!thumb || thumb.dataset.key !== card.dataset.mediaKey) {
+          if (thumb?.src) URL.revokeObjectURL(thumb.src);
+          thumb = root.createElement("img");
+          thumb.alt = "接触表";
+          thumb.dataset.key = card.dataset.mediaKey;
+          thumbs.set(card, thumb);
+          const target = thumb;
+          void client.loadMedia(target, "sheet", cut.id).then(() => {
+            if (thumbs.get(card) !== target) URL.revokeObjectURL(target.src);
+          }).catch(() => {
+            thumbs.delete(card);
+            target.replaceWith("接触表未载入");
+          });
+        }
+        button.append(thumb);
+      } else if (card && must(card, "video").readyState >= 2) {
+        const video = must(card, "video");
+        const canvas = root.createElement("canvas");
+        canvas.width = 160;
+        canvas.height = Math.round(160 * video.videoHeight / video.videoWidth);
+        canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        button.append(canvas);
+      } else if (image) button.append(image.cloneNode());
+      else {
+        const frame = root.createElement("span");
+        frame.className = "safe";
+        frame.textContent = cuts === demo ? ["全景", "中景", "近景"][cuts.indexOf(cut) % 3] : "景别未标";
+        button.append(frame);
+      }
+    }
+    function stage() {
+      const cut = current(), choice = choices.get(cut) ?? 3;
+      const opposite = choice === 2 || choice === 3 && cut.warning, neutral = choice === 1;
+      get("#pair").textContent = (cuts[index - 1]?.id || "起镜") + " → " + cut.id;
+      get("#sight").setAttribute("d", neutral ? "M340 101H180" : (opposite ? "M245 26" : "M245 175") + "L166 101H194Z");
+      get("#side").setAttribute("y", opposite ? "19" : neutral ? "125" : "193");
+      get("#side").textContent = opposite ? "对侧 · 越轴" : neutral ? "轴上过渡" : "同侧";
+      all(root, "#choices button").forEach((b, i) => b.setAttribute("aria-pressed", String(choice === i)));
+      const dirty = /* @__PURE__ */ new Set([cut.id]);
+      for (const id2 of dirty) {
+        for (const item of cuts) if (item.deps.includes(id2)) dirty.add(item.id);
+      }
+      get("#impact").textContent = choice === 3 ? "原版标记 · " + (cut.warning ? "存在越轴" : "未标越轴") : "本页草稿 · 若采用，需复核 " + [...dirty].join("、");
+    }
+    all(root, "#choices button").forEach((b, i) => b.onclick = () => {
+      choices.set(current(), i);
+      stage();
+    });
+    function draw() {
+      const cut = current();
+      const hits = cuts.filter(matches);
+      const start = Math.max(0, Math.min(hits.length - 7, hits.indexOf(cut) - 3));
+      const windowCuts = hits.slice(start, start + 7);
+      const total = cuts.filter(verified).length;
+      get("#count").textContent = (cuts === demo ? "离线示例 · " : "") + cuts.length + " 镜总览";
+      get("#scope").hidden = !episode.length || cuts === demo;
+      get("#scope").textContent = cuts === local ? "整集镜头" : "工程镜头";
+      get("#stats").textContent = "待更新 " + (cuts.length - total) + " · 已核验 " + total + " · 越轴 " + cuts.filter((c) => c.warning).length;
+      get("#clock").textContent = cut.id + " · " + cut.frame + " 帧 / " + (cuts === local ? boot.project.fps : 24) + " fps";
+      ordinal.value = String(index + 1);
+      ordinal.max = String(cuts.length);
+      band.setAttribute("aria-valuemax", ordinal.max);
+      band.setAttribute("aria-valuenow", ordinal.value);
+      band.setAttribute("aria-valuetext", get("#clock").textContent);
+      band.replaceChildren(...cuts.map((c) => {
+        const mark = root.createElement("span");
+        mark.title = c.id;
+        mark.className = error(c) || c.warning ? "red" : verified(c) ? "ok" : "";
+        mark.classList.toggle("within", windowCuts.includes(c));
+        mark.classList.toggle("cursor", c === cut);
+        return mark;
+      }));
+      filters.forEach((b, i) => b.setAttribute("aria-pressed", String(filter === i)));
+      const strip = get("#strip");
+      strip.replaceChildren();
+      if (!hits.length) strip.textContent = "没有符合条件的镜头，请切回全部。";
+      for (const c of windowCuts) {
+        const b = root.createElement("button");
+        b.setAttribute("aria-pressed", String(c === cut));
+        b.append(c.id);
+        thumbnail(c, b);
+        b.append(c.warning ? "△ 越轴" : error(c) ? "需修" : statuses[Number(!!verified(c))]);
+        b.onclick = () => {
+          select(cuts.indexOf(c));
+        };
+        strip.append(b);
+      }
+      get("#lanes").replaceChildren(...["背景", "角色", "特效", "配乐", "对白"].map((label) => {
+        const lane = root.createElement("div");
+        lane.append(label);
+        lane.title = "五轨示意 · " + cut.id + " · " + cut.frame + " 帧";
+        for (const c of windowCuts) {
+          const cell = root.createElement("span");
+          if (c === cut) cell.className = "active";
+          lane.append(cell);
+        }
+        return lane;
+      }));
+      stage();
+      primary.textContent = mode === "compose" ? get("[data-control=play]").textContent : mode === "stage" ? "审片" : cuts === demo ? "退出示例" : cut.card ? "复制指令" : "看机位";
+    }
+    function select(next, scroll = true) {
+      index = Math.min(cuts.length - 1, Math.max(0, next));
+      const cut = current();
+      if (!matches(cut)) filter = 0;
+      const old = find(hero, "article");
+      if (old && old !== cut.card) {
+        must(old, "video").pause();
+        shots.prepend(old);
+      }
+      for (const card of cards) card.classList.toggle("selected", card === cut.card);
+      if (cut.card) {
+        if (old !== cut.card) hero.replaceChildren(cut.card);
+      } else {
+        const slate = root.createElement("div");
+        slate.className = "storyboard";
+        const { width, height } = boot.shots[0].monitor;
+        slate.style.setProperty("--ratio", String(width / height));
+        slate.textContent = "MONITOR " + width + " × " + height + " · " + cut.id + " · " + cut.frame + " 帧 · " + (cut.warning ? "180° 越轴" : "轴线未标记") + " · 无关联画面";
+        hero.replaceChildren(slate);
+      }
+      root.dispatchEvent(new Event("cut-change"));
+      draw();
+      if (scroll) main.scrollTop = 0;
+    }
+    function switchView(next) {
+      mode = next;
+      root.body.dataset.view = mode;
+      tabs.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === mode)));
+      get("#stage").hidden = mode !== "stage";
+      get("#composition").hidden = mode !== "compose";
+      fold.hidden = hero.hidden = mode !== "review";
+      if (hero.hidden) find(hero, "video")?.pause();
+      if (mode === "compose") {
+        get("#composition").append(scene);
+        scene.open = true;
+      } else if (scene.parentElement === get("#composition")) {
+        scene.open = false;
+        get(".reel").after(scene);
+      }
+      draw();
+      main.scrollTop = 0;
+    }
+    tabs.forEach((tab, i) => {
+      tab.onclick = () => switchView(tab.dataset.view);
+      tab.onkeydown = (e) => {
+        if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+        const next = tabs[(i + (e.key === "ArrowLeft" ? 2 : 1)) % 3];
+        next.focus();
+        next.click();
+      };
+    });
+    primary.onclick = () => {
+      const card = current().card;
+      if (mode === "compose") {
+        const load = find(scene, "[data-motion=load]");
+        if (must(scene, "fieldset:not(.motion-io)").disabled && load) {
+          flash(load.disabled ? "请选择本机镜头或等待载入完成。" : "先在合成区载入当前镜头，再播放运镜。");
+          load.focus();
+        } else if (!scene.open) scene.open = true;
+      } else if (mode === "stage") switchView("review");
+      else if (cuts === demo) {
+        cuts = episode.length ? episode : local;
+        select(0);
+      } else if (card) must(card, "[data-copy-btn]").click();
+      else switchView("stage");
+    };
+    get("#scope").onclick = () => {
+      const prior = current().id;
+      cuts = cuts === local ? episode : local;
+      filter = 0;
+      select(Math.max(0, cuts.findIndex((c) => c.id === prior)));
+    };
+    get("#sample").onclick = () => {
+      if (!get("#options").hidden) get("#more").click();
+      cuts = demo;
+      filter = 0;
+      select(3);
+      switchView("stage");
+    };
+    get("#empty-sample").hidden = boot.studio || boot.shots.some((s) => s.monitor.previewInDom);
+    get("#empty-sample").onclick = () => get("#sample").click();
+    get("#tail").onclick = () => {
+      const card = current().card;
+      if (card && !must(card, "[data-sheet]").hidden) must(card, "[data-sheet]").click();
+      else if (card && card.dataset.mediaKey) must(card, "[data-audit]").click();
+      else flash("待审 · 请先在本机入箱当前镜头，再生成接触表。");
+    };
+    filters.forEach((b, i) => b.onclick = () => {
+      filter = i;
+      const first2 = cuts.findIndex(matches);
+      if (first2 < 0) draw();
+      else select(first2, false);
+    });
+    ordinal.onchange = () => {
+      if (ordinal.value && ordinal.checkValidity()) select(ordinal.valueAsNumber - 1);
+      else draw();
+    };
+    band.onclick = (e) => select(Math.floor((e.clientX - band.getBoundingClientRect().left) * cuts.length / band.clientWidth));
+    band.onkeydown = (e) => {
+      const targets = { Home: 0, End: cuts.length - 1, ArrowLeft: index - 1, ArrowRight: index + 1 };
+      if (e.key in targets) {
+        e.preventDefault();
+        select(targets[e.key], false);
+      }
+    };
+    function showShot(card, review = true) {
+      cuts = episode.some((c) => c.card === card) ? episode : local;
+      filter = 0;
+      select(cuts.findIndex((c) => c.card === card), review);
+      if (review) switchView("review");
+    }
+    root.addEventListener("motion-select", (e) => showShot(e.detail, false));
+    root.addEventListener("select-shot", (e) => showShot(e.detail));
+    root.addEventListener("media-update", draw);
+    for (const card of cards) must(card, "video").addEventListener("loadeddata", draw);
+    root.addEventListener("review-update", () => {
+      if (cuts === local && !matches(current())) filter = 0;
+      draw();
+    });
+    bindDelivery(root, cards, client.enabled, showShot);
+    explainControls(root);
+    const first = cuts.findIndex((c) => c.card);
+    select(Math.max(0, first));
+    switchView("review");
   }
 
   // skills/flow-director/studio_web/src/types/protocol.ts
@@ -331,6 +800,7 @@
     const seamValue = f.seam_mse;
     const seam = typeof seamValue === "number" && Number.isFinite(seamValue) ? seamValue.toFixed(2) + " · " + (f.loop_seamless ? "可循环" : "接缝超限") : "未测";
     const count2 = d.length + 1;
+    card.dataset.frames = String(count2);
     const max = d.reduce((higher, next) => Math.max(higher, next), 0);
     must(panel, "polyline").setAttribute("points", "0,50 " + d.map((v, i) => 500 * (i + 1) / Math.max(1, d.length) + "," + (50 - 48 * v / Math.max(1, max))).join(" "));
     const range = must(panel, "rect");
@@ -384,7 +854,10 @@
   }
   function bindInspector(options) {
     const { root, cards, modal, prefs, isStudio, isBusy, run, loadMedia, copy, flash, show, refresh } = options;
-    let inboxCount = 0;
+    let inboxCount = 0, sheetRequest = 0;
+    root.addEventListener("cut-change", () => {
+      sheetRequest++;
+    });
     function progress() {
       const archived = all(root, "[data-done-check]:checked").length;
       must(root, "#progress").textContent = "已复制 " + all(root, ".is-copied").length + "/" + cards.length + (isStudio ? "　入箱 " + inboxCount : "　归档 " + archived) + "/" + cards.length;
@@ -486,9 +959,20 @@
         else displayVideo(card, video.hidden);
       };
       must(card, "[data-sheet]").onclick = async () => {
+        const key = card.dataset.mediaKey;
+        const ticket = ++sheetRequest;
         try {
-          await loadMedia(must(modal, "img"), "sheet", sid);
+          const pending = root.createElement("img");
+          await loadMedia(pending, "sheet", sid);
+          if (ticket !== sheetRequest || key !== card.dataset.mediaKey || modal.open) {
+            URL.revokeObjectURL(pending.src);
+            return;
+          }
+          const image = must(modal, "img");
+          if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
+          image.src = pending.src;
           show("img", sid + " · 12 帧质检接触表");
+          modal.dispatchEvent(new CustomEvent("sheet-open", { detail: card }));
         } catch (error) {
           flash(errorMessage(error));
         }
@@ -530,7 +1014,9 @@
             video.load();
           }
           displayVideo(card, false);
+          delete card.dataset.review;
           card.dataset.mediaKey = mediaKey;
+          must(card, "[data-sheet]").textContent = "接触表 · 待审";
         }
         must(card, "[data-switch]").hidden = !status.inbox;
         if (status.qa) renderGate2Readings(card, status.qa);
@@ -652,10 +1138,13 @@
       let job = initial2;
       jobBar.hidden = false;
       do {
-        const pct = job.progress_pct ?? 0;
+        const pct = job.progress_pct;
+        const progress = must(jobBar, "progress");
+        must(root, "#tasks").hidden = false;
         must(jobBar, "span").textContent = job.action + " · " + (job.stage || "queued");
-        must(jobBar, "progress").value = pct;
-        must(jobBar, "output").textContent = pct + "% · " + ((performance.now() - started) / 1e3).toFixed(1) + " s";
+        if (pct == null) progress.removeAttribute("value");
+        else progress.value = pct;
+        must(jobBar, "output").textContent = (pct == null ? "" : pct + "% · ") + ((performance.now() - started) / 1e3).toFixed(1) + " s";
         jobBar.classList.toggle("bad", job.status === "failed");
         if (job.status === "failed") throw new Error(job.error);
         if (job.status === "succeeded") return job.result;
@@ -699,6 +1188,7 @@
         }
       } else {
         const path = "path" in result ? result.path : void 0;
+        if (action === "export-draft") must(root, "#receipt").textContent = "已生成剪映草稿 · jianying_draft · 导入待确认";
         flash(path ? "已交付 · " + path : action + " 已完成", 8500);
       }
     }
@@ -735,7 +1225,23 @@
       const toggle = must(root, "#cloud-toggle"), cloud = must(root, "#cloud");
       const secret = must(root, "#secret");
       let cloudBusy = false;
+      const timer = must(root, "#timer"), environment = must(root, "#env");
+      let since = NaN, connected = false;
+      function tick() {
+        if (!Number.isFinite(since)) return;
+        timer.hidden = false;
+        timer.textContent = (connected ? "" : "已断开 · 未确认销毁 · ") + "本次连接已计时 " + Math.max(0, Math.floor((Date.now() - since) / 6e4)) + " 分钟 · 断开后云端仍计费";
+      }
+      view?.setInterval(tick, 15e3);
       function cloudState(state) {
+        connected = state.connected;
+        environment.classList.toggle("connected", connected);
+        environment.textContent = connected ? "已连接" : "未连接";
+        if (state.connected_since_iso) since = Date.parse(state.connected_since_iso);
+        if (state.destroyed) since = NaN;
+        timer.hidden = false;
+        timer.textContent = state.destroyed ? "已收到实例销毁回执" : "计时未采集 · 断开后云端仍计费";
+        tick();
         toggle.classList.toggle("connected", state.connected);
         must(root, "#cloud-status").textContent = state.connected ? state.gpu_tier + " · " + state.remote_host + " → " + state.listen_url + (state.drive_synced ? " · Drive 已连接" : "") : state.drive_synced ? "Drive 已同步 · 已请求释放实例" : "本机未连接";
         must(root, "[data-cloud=connect]").disabled = state.connected;
@@ -761,11 +1267,19 @@
           }
         } catch (error) {
           flash(errorMessage(error), 8e3);
-          if (action === "teardown") cloudState({ connected: false });
+          if (action !== "export-bundle") {
+            cloudState({ connected: false });
+            environment.textContent = "失联";
+            must(root, "#cloud-status").textContent = "连接状态未知，请核对云端实例或断开本机后重试。";
+            must(root, "[data-cloud=disconnect]").disabled = false;
+          }
         } finally {
           cloudBusy = false;
         }
       }
+      view?.setInterval(() => {
+        if (connected && !root.hidden) void manageCloud();
+      }, 3e4);
       toggle.onclick = () => {
         cloud.hidden = !cloud.hidden;
         toggle.setAttribute("aria-expanded", String(!cloud.hidden));
@@ -1009,9 +1523,9 @@
             if (!job || job.job_id !== jobId || job.action !== "pack04") return bad();
             if (job.status === "failed") return bad();
             if (job.status === "succeeded") {
-              const receipt = record(job.result), files = record(receipt?.artifacts);
-              if (!receipt || receipt.status !== "published" || receipt.pack_id !== "pack_04_anime_book_pv" || typeof receipt.durability_confirmed !== "boolean" || !files || Object.keys(files).length !== PACK04_NAMES.length || !PACK04_NAMES.every((name) => sha(files[name]))) return bad();
-              for (const name of PACK04_NAMES) element(list, "li", name + " · " + files[name]);
+              const receipt = record(job.result), files2 = record(receipt?.artifacts);
+              if (!receipt || receipt.status !== "published" || receipt.pack_id !== "pack_04_anime_book_pv" || typeof receipt.durability_confirmed !== "boolean" || !files2 || Object.keys(files2).length !== PACK04_NAMES.length || !PACK04_NAMES.every((name) => sha(files2[name]))) return bad();
+              for (const name of PACK04_NAMES) element(list, "li", name + " · " + files2[name]);
               set(out, receipt.durability_confirmed ? "published" : "durability-unconfirmed", receipt.durability_confirmed ? "本地预演已生成。下方仅显示文件名和 SHA-256。" : "本地预演已发布，但未确认持久化，请先检查。");
               return;
             }
@@ -1151,6 +1665,7 @@
       "aria-label": "2.5D 视差示意，不是渲染成片"
     });
     projection.dataset.role = "planes";
+    scope.after(projection, graph);
     const proxy = [
       { xyz: [-12, 2, -24], order: 0, w: 12, h: 8 },
       { xyz: [2, 0, 25], order: 1, w: 3, h: 2 },
@@ -1187,6 +1702,15 @@
         point.style.display = selected === keys.length - 1 ? "none" : "";
       });
       projection.replaceChildren();
+      svg(projection, "rect", {
+        x: "16",
+        y: "9",
+        width: "288",
+        height: "162",
+        fill: "none",
+        stroke: "var(--muted)",
+        "stroke-dasharray": "4 4"
+      });
       const visible = proxy.map((p) => ({ ...p, depth: z - p.xyz[2] })).filter((p) => p.depth > 1).sort((a, b) => b.depth - a.depth || a.order - b.order);
       projection.dataset.clipped = String(proxy.length - visible.length);
       for (const plane of visible) {
@@ -1198,7 +1722,7 @@
           width: String(w),
           height: String(h),
           fill: "var(--panel)",
-          stroke: "var(--text)",
+          stroke: ["var(--muted)", "var(--red)", "var(--cyan)"][plane.order],
           "stroke-width": "2",
           "data-plane": String(plane.order)
         });
@@ -1208,6 +1732,7 @@
       if (animation !== null) view.cancelAnimationFrame(animation);
       animation = null;
       play.textContent = "播放";
+      if (primary && root.body.dataset.view === "compose") primary.textContent = "播放";
     }
     const edit = (input, integer, apply, event = "change") => {
       input.addEventListener(event, (e) => {
@@ -1260,8 +1785,9 @@
       which.value = "0";
       draw();
     });
-    play.addEventListener("click", (e) => {
-      if (!e.isTrusted || !panel.open) return;
+    const primary = root.querySelector("#primary");
+    function playback(e) {
+      if (!e.isTrusted || !panel.open || control.disabled) return;
       if (animation !== null) {
         pause();
         return;
@@ -1269,6 +1795,7 @@
       if (ordinal === allowed()) ordinal = 0;
       const from = ordinal, start = view.performance.now();
       play.textContent = "暂停";
+      if (primary && root.body.dataset.view === "compose") primary.textContent = "暂停";
       const step = (now) => {
         if (!panel.open || !panel.isConnected) {
           pause();
@@ -1280,6 +1807,10 @@
         else animation = view.requestAnimationFrame(step);
       };
       animation = view.requestAnimationFrame(step);
+    }
+    play.addEventListener("click", playback);
+    primary?.addEventListener("click", (e) => {
+      if (root.body.dataset.view === "compose") playback(e);
     });
     panel.addEventListener("toggle", () => {
       if (!panel.open) {
@@ -1332,7 +1863,7 @@
       notice.dataset.motion = "status";
       let generation = 0;
       let revision = "";
-      const current = () => cards.find((card) => card.classList.contains("selected")) ?? cards[0];
+      const current = () => cards.find((card) => card.classList.contains("selected"));
       const detach = () => {
         pause();
         drag = null;
@@ -1341,12 +1872,25 @@
         target.value = current()?.dataset.shotCard ?? "";
         save.disabled = control.disabled = true;
         reload.disabled = !target.value;
-        notice.value = "请先载入镜头";
+        notice.value = target.value ? "请先载入镜头" : "未关联工程镜头 · 请选择本机镜头";
+        keys = initial();
+        selected = ordinal = 0;
+        which.value = "0";
+        focal = 35;
+        lens.value = "35";
+        fps = 60;
+        rate.value = "60";
+        draw();
       };
       target.addEventListener("change", (e) => {
         if (!e.isTrusted) return;
-        cards.forEach((card) => card.classList.toggle("selected", card.dataset.shotCard === target.value));
+        const card = cards.find((item) => item.dataset.shotCard === target.value);
+        if (!card) return;
+        root.dispatchEvent(new CustomEvent("motion-select", { detail: card }));
         detach();
+      });
+      root.addEventListener("cut-change", () => {
+        if (current()?.dataset.shotCard !== target.value) detach();
       });
       for (const jump of root.querySelectorAll("[data-jump]")) {
         jump.addEventListener("click", () => {
@@ -1442,7 +1986,7 @@
         const element = root.getElementById("shot-" + button.dataset.jump);
         if (!element || !cards.includes(element)) return;
         cards.forEach((card) => card.classList.toggle("selected", card === element));
-        element.scrollIntoView({ behavior: "smooth", block: "start" });
+        root.dispatchEvent(new CustomEvent("select-shot", { detail: element }));
       };
     }
   }
@@ -1514,6 +2058,7 @@
     mounted.add(root);
     if (client.enabled) root.body.classList.add("studio");
     bindSceneDraft(root, client, jobs.isBusy);
+    bindDesk(root, boot, cards, client, flash);
     if (!client.enabled) return;
     jobs.bindCloud();
     void refresh();
@@ -1529,6 +2074,7 @@
         const state = await client.state();
         if (id2 !== refreshId) return;
         inspector.updateStatus(state.shots);
+        root.dispatchEvent(new Event("media-update"));
         jobs.lockWrites(jobs.isBusy());
         if (!jobs.isBusy() && state.active_job.status === "running" && state.active_job.action !== "pack04") {
           void jobs.resume(state.active_job);

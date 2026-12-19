@@ -181,6 +181,66 @@ def _xml(plan, size, sample_rate):
             ET.tostring(root, encoding="utf-8") + b"\n")
 
 
+
+def validate_xml(document, plan, size, sample_rate):
+    """Check the exact local five-track profile independently of optional DTD tooling."""
+    def check(ok, reason):
+        io.require(ok, "g22_fcpxml_" + reason)
+
+    def node(elem, tag, count, **attributes):
+        check(elem.tag == tag and len(elem) == count and elem.attrib == attributes
+              and not (elem.text or "").strip() and not (elem.tail or "").strip(), "structure_" + tag)
+
+    def time(frames):
+        # Canonical rational seconds only. No rounding or float tolerance at a cut.
+        q = Fraction(frames, 24)
+        return str(q) + "s"
+
+    check(FPS == 24 and sample_rate in (24000, 48000), "timebase")
+    header = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n'
+    check(document.startswith(header) and b"<!" not in document[len(header):], "doctype")
+    try:
+        root = ET.fromstring(document)
+    except ET.ParseError:
+        raise io.EvidenceError("g22_fcpxml_malformed", 4) from None
+    node(root, "fcpxml", 2, version="1.9")
+    resources, project = root
+    node(resources, "resources", 6)
+    node(resources[0], "format", 0, id="r1", frameDuration="1/24s",
+         width=str(size[0]), height=str(size[1]))
+    frames = plan["duration_frames"]
+    check(type(frames) is int and 0 < frames <= anim.MAX_RENDER_FRAMES, "duration")
+    full = time(frames)
+    refs = {}
+    for asset, (role, (filename, lane, _, _)) in zip(resources[1:], TRACKS.items(), strict=True):
+        rid = asset.get("id", "")
+        check(re.fullmatch(r"r[2-6]", rid) and rid not in refs.values(), "asset_id")
+        refs[role] = rid
+        flags = (dict(hasVideo="1", hasAudio="0", format="r1") if lane >= 0 else
+                 dict(hasVideo="0", hasAudio="1", audioSources="1", audioChannels="2",
+                      audioRate=str(sample_rate)))
+        node(asset, "asset", 1, id=rid, name=role, start="0s", duration=full, **flags)
+        node(asset[0], "media-rep", 0, kind="original-media", src="./" + filename)
+    node(project, "project", 1, name=plan["episode_id"])
+    node(project[0], "sequence", 1, format="r1", duration=full, tcStart="0s",
+         tcFormat="NDF", audioLayout="stereo", audioRate="48k")
+    spine = project[0][0]
+    node(spine, "spine", len(plan["cuts"]))
+    cursor = 0
+    used = set()
+    for host, cut in zip(spine, plan["cuts"], strict=True):
+        length = cut["duration_frames"]
+        check(type(length) is int and length > 0 and cut["start_frame"] == cursor
+              and cursor + length == cut["end_frame"] <= frames, "cut_bounds")
+        for clip, (role, (_, lane, tag, kind)) in zip([host, *host], TRACKS.items(), strict=True):
+            flags = dict(lane=str(lane), role=kind) if lane else dict(srcEnable="video", videoRole="video")
+            node(clip, tag, 0 if lane else 4, ref=refs[role], name=role + " " + cut["cut_id"],
+                 start=time(cursor), offset=time(cursor), duration=time(length), **flags)
+            used.add(clip.attrib["ref"])
+        cursor += length
+    check(cursor == frames and used == set(refs.values()), "coverage")
+
+
 def _dtd(reader, path, expected, used, work, document):
     io.require((path is None) == (expected is None), "g22_fcpxml_dtd_option_pair")
     if path is None:
@@ -241,6 +301,7 @@ def export(args):
                 rgba_hashes.add(digest)
                 evidence[role] = info
             document = _xml(plan, size, rate)
+            validate_xml(document, plan, size, rate)
             dtd = _dtd(reader, args.dtd, args.dtd_sha256, used, work, document)
         files = {TRACKS[role][0]: data for role, data in contents.items()}
         files["edit.fcpxml"] = document

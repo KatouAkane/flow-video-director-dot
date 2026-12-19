@@ -110,6 +110,7 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
   const projection = svg(panel, "svg", { viewBox: "0 0 320 180", width: "100%", height: "180",
     role: "img", "aria-label": "2.5D 视差示意，不是渲染成片" });
   projection.dataset.role = "planes";
+  scope.after(projection, graph);
   const proxy = [
     { xyz: [-12, 2, -24], order: 0, w: 12, h: 8 },
     { xyz: [2, 0, 25], order: 1, w: 3, h: 2 },
@@ -144,6 +145,8 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
       point.style.display = selected === keys.length - 1 ? "none" : "";
     });
     projection.replaceChildren();
+    svg(projection, "rect", { x: "16", y: "9", width: "288", height: "162",
+      fill: "none", stroke: "var(--muted)", "stroke-dasharray": "4 4" });
     const visible = proxy.map(p => ({ ...p, depth: z - p.xyz[2] })).filter(p => p.depth > 1)
       .sort((a, b) => b.depth - a.depth || a.order - b.order);
     projection.dataset.clipped = String(proxy.length - visible.length);
@@ -152,13 +155,14 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
       const w = plane.w * scale, h = plane.h * scale;
       svg(projection, "rect", { x: String(160 + (plane.xyz[0] - x) * scale - w / 2),
         y: String(90 - (plane.xyz[1] - y) * scale - h / 2), width: String(w), height: String(h),
-        fill: "var(--panel)", stroke: "var(--text)", "stroke-width": "2", "data-plane": String(plane.order) });
+        fill: "var(--panel)", stroke: ["var(--muted)", "var(--red)", "var(--cyan)"][plane.order], "stroke-width": "2", "data-plane": String(plane.order) });
     }
   }
   function pause(): void {
     if (animation !== null) view.cancelAnimationFrame(animation);
     animation = null;
     play.textContent = "播放";
+    if (primary && root.body.dataset.view === "compose") primary.textContent = "播放";
   }
   const edit = (input: HTMLInputElement, integer: boolean, apply: (value: number) => void, event = "change") => {
     input.addEventListener(event, e => {
@@ -189,12 +193,14 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
     keys = initial(keys[2].ms); selected = ordinal = 0; fps = 60; focal = 35;
     rate.value = "60"; lens.value = "35"; which.value = "0"; draw();
   });
-  play.addEventListener("click", e => {
-    if (!e.isTrusted || !panel.open) return;
+  const primary = root.querySelector<HTMLButtonElement>("#primary");
+  function playback(e: Event): void {
+    if (!e.isTrusted || !panel.open || control.disabled) return;
     if (animation !== null) { pause(); return; }
     if (ordinal === allowed()) ordinal = 0;
     const from = ordinal, start = view.performance.now();
     play.textContent = "暂停";
+    if (primary && root.body.dataset.view === "compose") primary.textContent = "暂停";
     const step = (now: number) => {
       if (!panel.open || !panel.isConnected) { pause(); return; }
       ordinal = Math.min(allowed(), from + Math.max(0, Math.floor((now - start) * fps / 1000)));
@@ -202,6 +208,10 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
       if (ordinal >= allowed()) pause(); else animation = view.requestAnimationFrame(step);
     };
     animation = view.requestAnimationFrame(step);
+  }
+  play.addEventListener("click", playback);
+  primary?.addEventListener("click", e => {
+    if (root.body.dataset.view === "compose") playback(e);
   });
   panel.addEventListener("toggle", () => { if (!panel.open) { drag = null; pause(); } });
   grab.forEach((handle, k) => handle.addEventListener("pointerdown", e => {
@@ -247,7 +257,7 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
     notice.dataset.motion = "status";
     let generation = 0;
     let revision = "";
-    const current = () => cards.find((card) => card.classList.contains("selected")) ?? cards[0];
+    const current = () => cards.find((card) => card.classList.contains("selected"));
     const detach = () => {
       pause();
       drag = null;
@@ -256,12 +266,20 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
       target.value = current()?.dataset.shotCard ?? "";
       save.disabled = control.disabled = true;
       reload.disabled = !target.value;
-      notice.value = "请先载入镜头";
+      notice.value = target.value ? "请先载入镜头" : "未关联工程镜头 · 请选择本机镜头";
+      keys = initial(); selected = ordinal = 0;
+      which.value = "0"; focal = 35; lens.value = "35"; fps = 60; rate.value = "60";
+      draw();
     };
     target.addEventListener("change", (e) => {
       if (!e.isTrusted) return;
-      cards.forEach((card) => card.classList.toggle("selected", card.dataset.shotCard === target.value));
+      const card = cards.find(item => item.dataset.shotCard === target.value);
+      if (!card) return;
+      root.dispatchEvent(new CustomEvent("motion-select", { detail: card }));
       detach();
+    });
+    root.addEventListener("cut-change", () => {
+      if (current()?.dataset.shotCard !== target.value) detach();
     });
     for (const jump of root.querySelectorAll("[data-jump]")) {
       jump.addEventListener("click", () => {

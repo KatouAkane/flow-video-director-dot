@@ -20,6 +20,7 @@ export function renderGate2Readings(card: HTMLElement, report: Gate2Report): voi
   const seam = typeof seamValue === 'number' && Number.isFinite(seamValue)
     ? seamValue.toFixed(2) + ' · ' + (f.loop_seamless ? '可循环' : '接缝超限') : '未测';
   const count = d.length + 1;
+  card.dataset.frames = String(count);
   const max = d.reduce((higher, next) => Math.max(higher, next), 0);
   must<SVGPolylineElement>(panel, 'polyline').setAttribute('points', '0,50 ' + d.map((v, i) =>
     (500 * (i + 1) / Math.max(1, d.length)) + ',' + (50 - 48 * v / Math.max(1, max))).join(' '));

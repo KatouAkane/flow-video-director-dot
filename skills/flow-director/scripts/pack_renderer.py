@@ -179,6 +179,9 @@ def browser_transport(url):
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
             f"--user-data-dir={profile}", "about:blank",
         ]
+        # Edge can relaunch through its compatibility layer and orphan the CDP profile.
+        if Path(browser).name.lower() == "msedge.exe":
+            command.insert(1, "--edge-skip-compat-layer-relaunch")
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             port, path = _endpoint(process, profile)

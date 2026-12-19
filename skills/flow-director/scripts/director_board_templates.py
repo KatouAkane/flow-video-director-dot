@@ -56,7 +56,7 @@ def ledger(plan, quote):
           <td><span class="meter"><b style="width:{min(100,ratio)}%"></b></span>
           {f'{ratio:.2f}%' if pool else '—'}</td></tr>""")
     ratio = quote["pool_ratio_pct"]
-    return f"""<details class="panel ledger" open>
+    return f"""<details class="panel ledger">
     <summary><span class="eyebrow">GATE 0</span> 制片报价
       <strong>{quote['total_flow_credits']} Flow</strong>
       <span>¥ {quote['total_cny']:.2f}　$ {quote['total_usd']:.2f}</span>
@@ -196,7 +196,7 @@ def post_tools(shot, pack):
     if kind.startswith("flow_") or kind == "colab_3d_v2v_shot":
         if shot.get("clean_base_image"):
             hidden = "" if "watermark_box_norm" in shot else " hidden"
-            buttons.append(f'<button data-job="clean-patch"{hidden} disabled>Gate 3 去水印</button>')
+            buttons.append(f'<button data-job="clean-patch"{hidden} disabled>去水印</button>')
         if kind == "flow_loop_wallpaper":
             buttons.append('<button data-job="close-loop" disabled>无缝闭合</button>')
         buttons.append('<button data-job="extract-tail" disabled>提尾帧接力</button>')
@@ -228,10 +228,10 @@ def card(plan, shot, i, base, studio, *, preview_src=_UNSET_PREVIEW, view=None):
       {continuity(plan,shot,pack)}</div>{track}
       <button data-expand aria-expanded="false" aria-controls="blocks-{i}">展开 5 段指令</button>
       <dl id="blocks-{i}">{panels}</dl><pre hidden class="prompt-code">{esc(prompt)}</pre>
-      <div class="qa" hidden><svg viewBox="0 0 500 52" preserveAspectRatio="none" aria-label="逐帧位移与截尾窗">
+      <div class="qa" hidden><svg viewBox="0 0 500 52" preserveAspectRatio="xMidYMid meet" aria-label="逐帧位移与截尾窗">
         <rect height="52"/><polyline/></svg><div class="readings"></div><div class="purity"></div></div>
       {post_tools(shot,pack)}
-      <footer><button data-copy-btn class="primary">{icon('copy')}复制 Prompt</button>
-      <button data-audit class="live" disabled>{icon('wave')}Gate 2 质检</button>
+      <footer><button data-copy-btn >{icon('copy')}复制 Prompt</button>
+      <button data-audit class="live" disabled>{icon('wave')}检查跳帧</button>
       <label class="push"><input type="checkbox" data-done-check>{icon('tick')}已下载归档</label></footer>
       </section></div></article>"""

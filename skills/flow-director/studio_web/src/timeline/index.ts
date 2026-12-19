@@ -56,7 +56,7 @@ export function bindTimeline(root: Document, cards: readonly HTMLElement[], pref
       const element = root.getElementById("shot-" + button.dataset.jump);
       if (!element || !cards.includes(element)) return;
       cards.forEach(card => card.classList.toggle("selected", card === element));
-      element.scrollIntoView({ behavior: "smooth", block: "start" });
+      root.dispatchEvent(new CustomEvent("select-shot", { detail: element }));
     };
   }
 }

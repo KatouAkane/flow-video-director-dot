@@ -367,11 +367,15 @@ class Bridge(Workspace):
                 self.local.port = 0
                 result = api("colab", dict(action="connect", remote_url=self.url, token=self.token))
                 self.assertTrue(result["connected"])
+                self.assertTrue(result["connected_since_iso"].endswith("+00:00"))
                 self.assertEqual(api("colab"), result)
                 local_port = self.local.port
                 if action == "close":
                     break
                 self.assertFalse(api("colab", dict(action=action))["connected"])
+                status = api("colab")
+                self.assertFalse(status["destroyed"])
+                self.assertEqual(status["connected_since_iso"], result["connected_since_iso"])
                 self.assert_closed(local_port)
         job = api("job", dict(action="rig-preview", shot_id="S02"))
         deadline = time.monotonic()+20

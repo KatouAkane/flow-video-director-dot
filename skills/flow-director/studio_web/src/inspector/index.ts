@@ -59,7 +59,8 @@ export interface InspectorOptions {
 
 export function bindInspector(options: InspectorOptions) {
   const { root, cards, modal, prefs, isStudio, isBusy, run, loadMedia, copy, flash, show, refresh } = options;
-  let inboxCount = 0;
+  let inboxCount = 0, sheetRequest = 0;
+  root.addEventListener("cut-change", () => { sheetRequest++; });
   function progress(): void {
     const archived = all(root, "[data-done-check]:checked").length;
     must(root, "#progress").textContent = "已复制 " + all(root, ".is-copied").length + "/" + cards.length
@@ -153,7 +154,20 @@ export function bindInspector(options: InspectorOptions) {
       else displayVideo(card, video.hidden);
     };
     must<HTMLButtonElement>(card, "[data-sheet]").onclick = async () => {
-      try { await loadMedia(must<HTMLImageElement>(modal, "img"), "sheet", sid); show("img", sid + " · 12 帧质检接触表"); }
+      const key = card.dataset.mediaKey;
+      const ticket = ++sheetRequest;
+      try {
+        const pending = root.createElement("img");
+        await loadMedia(pending, "sheet", sid);
+        if (ticket !== sheetRequest || key !== card.dataset.mediaKey || modal.open) {
+          URL.revokeObjectURL(pending.src);
+          return;
+        }
+        const image = must<HTMLImageElement>(modal, "img");
+        if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
+        image.src = pending.src;
+        show("img", sid + " · 12 帧质检接触表");
+        modal.dispatchEvent(new CustomEvent("sheet-open", { detail: card })); }
       catch (error) { flash(errorMessage(error)); }
     };
     must<HTMLButtonElement>(card, "[data-audit]").onclick = () => {
@@ -194,7 +208,9 @@ export function bindInspector(options: InspectorOptions) {
           video.load();
         }
         displayVideo(card, false);
+        delete card.dataset.review;
         card.dataset.mediaKey = mediaKey;
+        must(card, "[data-sheet]").textContent = "接触表 · 待审";
       }
       must<HTMLButtonElement>(card, "[data-switch]").hidden = !status.inbox;
       if (status.qa) renderGate2Readings(card, status.qa);

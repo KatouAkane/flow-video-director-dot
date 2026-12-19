@@ -1,3 +1,4 @@
+import { bindDesk } from "../desk.js";
 import { bindCopy, bindInspector } from "../inspector/index.js";
 import { createStudioClient } from "../job-drawer/client.js";
 import { createJobDrawer } from "../job-drawer/index.js";
@@ -38,6 +39,7 @@ export function mountBoard(root: Document = document): void {
   mounted.add(root);
   if (client.enabled) root.body.classList.add("studio");
   bindSceneDraft(root, client, jobs.isBusy);
+  bindDesk(root, boot, cards, client, flash);
   if (!client.enabled) return;
   jobs.bindCloud();
   void refresh();
@@ -52,6 +54,7 @@ export function mountBoard(root: Document = document): void {
       const state = await client.state();
       if (id !== refreshId) return;
       inspector.updateStatus(state.shots);
+      root.dispatchEvent(new Event("media-update"));
       jobs.lockWrites(jobs.isBusy());
       if (!jobs.isBusy() && state.active_job.status === "running" && state.active_job.action !== "pack04") {
         void jobs.resume(state.active_job);

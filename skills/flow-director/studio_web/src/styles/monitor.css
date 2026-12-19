@@ -33,9 +33,6 @@
 .post{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
 #job-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 auto 7px;width:min(94%,850px);font:12px var(--mono)}
 #job-bar progress{flex:1;min-width:50px;accent-color:var(--good);height:8px}
-.dock div{flex-wrap:wrap;justify-content:center}
-.dock .eyebrow{white-space:nowrap}
-:root[data-theme="light"] :is(.top,.dock){background:var(--panel)}
 button,input,output,.rail,body,code,table{font-variant-numeric:tabular-nums}
 .placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;
  overflow-wrap:anywhere;padding:10%;background:linear-gradient(115deg,transparent 20%,#ffffff08 49%,transparent 50%)}
@@ -88,10 +85,6 @@ body.studio #flow-scene-draft .motion-io output{overflow-wrap:anywhere;color:var
 .qa polyline{fill:none;stroke:var(--cyan);stroke-width:1.6}
 .readings{margin:6px 0;overflow-wrap:anywhere}
 .purity{background:linear-gradient(90deg,var(--good) var(--score),var(--line) var(--score))}
-aside{position:relative;z-index:4;padding:8px 0 14px;flex:none}
-.dock{width:fit-content;max-width:98%;padding:10px 14px;background:var(--glass);backdrop-filter:blur(16px);
- box-shadow:var(--edge),0 10px 24px #0003;pointer-events:auto}
-.dock b{color:var(--muted)}
 #toast{position:fixed;bottom:92px;left:50%;transform:translateX(-50%);max-width:90%;overflow-wrap:anywhere;z-index:6;
  border:1px solid var(--amber);background:var(--panel);padding:10px 16px;border-radius:6px;white-space:pre-wrap}
 dialog{width:min(95vw,1800px);max-height:95vh;border:1px solid var(--line);padding:12px;background:var(--panel);border-radius:8px}

@@ -4,39 +4,95 @@
 <meta name="flow-token" content="${token}"><link rel="icon" href="data:,">
 <title>${title} · Flow Video Director</title><style>${styles}</style></head>
 <body data-project="${project_id}" data-high="${high}">
-<div class="top"><div class="bar">
+<div class="bar">
 <div class="brand">${icon_slate}</div>
-<div class="identity"><h1>${title}</h1><div>${project_id}　/　${provider}</div></div>
-<div class="lamp push">720p 原生</div><span class="stamp ${approved_class}">${status}</span>
-<div id="progress">复制 0/${shot_count}　归档 0/${shot_count}</div>
-<button class="live" id="cloud-toggle" aria-controls="cloud" aria-expanded="false"><i></i>云端显卡 :${port}</button>
-<div class="group"><button id="view" title="审片双栏" aria-pressed="true">${icon_view}</button>
-<button id="grid" title="紧凑网格" aria-pressed="false">${icon_grid}</button></div>
-<button id="theme-toggle" title="切换明暗主题">${icon_theme}</button></div></div>
-<main><section class="panel live" id="cloud" hidden aria-label="云端显卡">
-<div class="rail"><span class="eyebrow">COLAB / 2 TB DRIVE</span>
-<output id="cloud-status" role="status">未连接</output>
-<button class="push" data-cloud="export-bundle">${icon_export}导出 2TB Drive Notebook 包</button></div>
+<h1 tabindex="0" title="${title}">${title}</h1>
+<nav id="views" aria-label="工作视图">
+<button data-view="review" aria-pressed="true">审片</button>
+<button data-view="stage" aria-pressed="false">舞台</button>
+<button data-view="compose" aria-pressed="false">合成</button></nav>
+<span class="lamp" id="env">离线演练</span>
+<button id="tasks" hidden>任务</button>
+<button id="primary" class="primary">复制指令</button>
+<button id="more" aria-expanded="false" aria-controls="options" aria-label="更多">•••</button></div>
+<main>
+<section id="options" class="rail panel" hidden>
+<strong>${title}</strong> ${project_id} · ${provider} · 720p 原生
+<button id="view" aria-pressed="true">${icon_view}审片双栏</button>
+<button id="grid" aria-pressed="false">${icon_grid}紧凑网格</button>
+<button id="theme-toggle">${icon_theme}切换明暗</button>
+<label><input type="checkbox" checked id="explain">显示讲解</label>
+<button id="sample">载入示例</button></section>
+<nav class="rail actions" aria-label="制片与交付">
+<button data-panel="cost">先看花费 <b id="price"></b></button>
+<button id="cloud-toggle" aria-controls="cloud" aria-expanded="false"><i></i>云端显卡</button>
+<button class="danger" title="收工同步 Drive 并销毁实例" data-cloud="teardown" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3L22 21H2Z M12 9V14 M12 17V18"/></svg>存好并关机</button>
+<button id="tail">抽查尾帧 · 12 格</button>
+<button data-panel="delivery">剪映草稿</button><button data-panel="delivery">剪辑工程文件</button></nav>
+<output id="timer" hidden></output>
+<div id="job-bar" role="status" hidden><span></span>
+<progress max="100" aria-label="任务进度"></progress><output></output></div>
+<section class="panel" id="cloud" hidden aria-label="云端显卡">
+<div class="offline">离线演练 · 未连接。请在本机导演台管理显卡。</div>
+<div class="live"><details><summary>连接详情 · 云端显卡 :${port}</summary>
+<output id="cloud-status" role="status">未连接</output></details>
+<button class="push" data-cloud="export-bundle">${icon_export}导出 2TB Drive Notebook 包</button>
 <div class="rail"><input id="tunnel" aria-label="隧道地址" placeholder="粘贴云端隧道域名（自动补全 TLS）" spellcheck="false">
 <input type="password" id="secret" aria-label="一次性令牌" placeholder="一次性 Bearer 令牌" autocomplete="off">
-<button data-cloud="connect" class="primary">启动本机代理桥</button></div>
+<button data-cloud="connect" >启动本机代理桥</button></div>
 <div class="rail"><span>断开后云端仍计费</span><button data-cloud="disconnect" disabled>断开本机</button>
-<button data-cloud="teardown" disabled>收工同步 Drive 并销毁实例</button></div></section>
-<header class="section"><h2>分镜时间轴</h2><span class="eyebrow">SEQUENCE 01</span>
-<span class="push">${shot_count_padded} 镜　/　${duration} s　/　${fps} fps　/　${aspect_ratio}　/　${target_resolution}</span></header>
-${timeline}${universe_panel}${ledger}${local_exports}
-<header class="section"><h2>分镜审片</h2><span class="eyebrow">SHOT LIST</span>
-<span class="push" id="inbox"></span></header><div id="shots">${cards}</div></main>
-<aside><div id="job-bar" role="status" hidden><span></span>
-<progress max="100" value="0" aria-label="任务进度"></progress><output></output></div>
-<div class="dock"><span class="eyebrow">MASTER <b>/</b> 交付</span>
+</div></div></section>
+<section id="cost" hidden>${ledger}
+<div class="rail">共 ${shot_count} 镜 · <span id="reuse"></span> · 批准不会扣费
+<button data-action="approve" class="live" ${approval_disabled}>${icon_tick}批准本次报价</button></div></section>
+<section id="delivery" class="panel tray" hidden>
+<div class="rail"><h2>剪映草稿</h2><button class="live" data-action="export-draft">${icon_save}导出剪映草稿</button>
+<span>写入工程目录 jianying_draft</span></div>
+<div id="missing"></div>
+<div class="rail"><h2>剪辑工程文件 · 五轨预检</h2><button data-help="tracks">?</button></div>
+<p>选择本地五轨包的报告、工程文件与五份媒体，核对导出回执。文件留在本机。</p>
+<input id="package" aria-label="选择五轨包文件" type="file" multiple>
+<output id="report"></output>
+<details><summary>技术详情 · FCPXML 1.9 与本地导出</summary>
+<p>在 Linux 文件系统的插件根目录用 PowerShell 7 执行，先将两份已审清单及独立媒体备到 input 目录。导出前检查媒体、帧率、透明通道与同步。不会从混音拆轨。</p>
+<pre id="nle">python3 -B skills/flow-director/scripts/g22_fcpxml.py --input-root input --animatic-manifest-sha256 (Get-FileHash input/g22_animatic_manifest.json).Hash.ToLower() --tracks-manifest-sha256 (Get-FileHash input/g22_fcpxml_manifest.json).Hash.ToLower() --out edit-package</pre>
+<button data-copy="#nle">复制导出命令</button></details>
+<output id="receipt">本页尚无导出回执 · 剪辑软件导入待确认</output></section>
+<section class="panel" id="stage" hidden>
+<div class="rail"><h2>动作轴 · 俯视预演</h2><button data-help="axis">?</button><strong id="pair"></strong></div>
+<svg viewBox="0 0 360 202" role="img" aria-label="两人相向，虚线为动作轴，镜头朝向两人中点">
+<path d="M12 101H348" stroke="currentColor" stroke-dasharray="4 5"/>
+<g fill="var(--red)"><circle cx="84" cy="101" r="13"/><path d="M103 99H154V94L164 101L154 108V103H103Z"/><text x="84" y="76">阿朱 · 红角</text></g>
+<g fill="var(--cyan)"><rect x="263" y="88" width="26" height="26" rx="5"/><path d="M257 99H206V94L196 101L206 108V103H257Z"/><text x="276" y="76">阿蓝 · 蓝角</text></g>
+<path d="M60 175L180 101" stroke="var(--muted)" stroke-dasharray="3 3"/>
+<text x="60" y="192" fill="var(--sub)">前镜</text>
+<path id="sight" fill="none" stroke="var(--amber)"/>
+<text id="side" x="245" fill="var(--amber)"></text></svg>
+<div class="rail"><span class="red">● 阿朱</span><span class="blue">■ 阿蓝</span>示例站位 · 仅预演，不重渲染</div>
+<div class="rail" id="choices"><button>同侧机位</button><button>插入过渡</button><button>保留并标注越轴</button><button>对照原版</button></div>
+<output id="impact"></output></section>
+<section id="composition" hidden><div class="rail"><h2>2.5D 视差</h2><button data-help="depth">?</button>角色 12fps · 运镜 24fps<button data-help="fps">?</button></div></section>
+<div class="rail mini"><button id="empty-sample" hidden>载入示例</button>
+<button id="fold" aria-controls="hero" aria-expanded="true">收起监看</button></div>
+<section id="hero" aria-label="当前镜头"></section>
+<section id="overview" class="panel">
+<div class="rail"><h2 id="count">整集总览</h2><button id="scope" hidden>工程镜头</button><span id="stats"></span><span class="push" id="clock"></span></div>
+<div id="band" role="slider" tabindex="0" aria-label="整集镜号" aria-valuemin="1"></div>
+<div class="rail" id="filters">
+<button>全部</button><button>越轴</button><button>待更新</button><button>已核验</button><button>错误</button>
+<label class="push">镜号<input type="number" id="ordinal" min="1"></label></div>
+<div id="strip"></div><div class="rail">五轨示意 · 按镜排列</div><div id="lanes"></div></section>
+<div class="rail info"><span class="stamp ${approved_class}">${status}</span><span id="progress"></span><span id="inbox"></span>
+<span class="push">${shot_count_padded} 镜 / ${duration} s / ${fps} fps / ${aspect_ratio} / ${target_resolution}</span></div>
+${timeline}${universe_panel}${local_exports}
+<section class="rail panel" id="finish">
 <div class="offline"><button data-copy="#commands">${icon_copy}复制 CLI 流水线</button>
 <button data-open>查看命令</button></div>
-<div class="live"><button data-action="approve" class="primary" ${approval_disabled}>${icon_tick}批准 Gate 0 报价</button>
-<button data-action="preview">${icon_play}2s 极速预览</button>
+<div class="live"><button data-action="preview">${icon_play}2s 极速预览</button>
 <button data-action="assemble">${icon_export}${resolution_label} NVENC 正式合片</button>
-<button data-action="making-of">${icon_view}分屏花絮</button>
-<button data-action="export-draft">${icon_save}导出剪映草稿</button></div></div></aside>
+<button data-action="making-of">${icon_view}分屏花絮</button></div></section>
+<div id="shots">${cards}</div></main>
+<div id="hint">选择镜头检查画面，或切换到舞台预演机位。</div>
 <dialog id="modal" aria-labelledby="modal-title"><div class="modal-bar">
 <strong id="modal-title"></strong><button data-close aria-label="关闭">${icon_close}</button></div>
 <img hidden alt="12 帧接触表"><video hidden controls></video>

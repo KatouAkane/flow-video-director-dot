@@ -172,4 +172,10 @@ class SceneMotionTests(unittest.TestCase):
             self.assertEqual(js(cdp, "+document.querySelector('[data-control=x1]').value"), x1)
             js(cdp, "document.querySelector('[data-jump]').click()")
             self.assertTrue(js(cdp, "document.querySelector('[data-motion=save]').disabled"))
+            self.assertTrue(js(cdp, """(() => {
+              const q=s=>document.querySelector(s);
+              q('#more').click(); q('#sample').click(); q('button[data-view=compose]').click();
+              return !q('[data-motion=shot]').value && q('[data-motion=save]').disabled &&
+                     q('[data-motion=load]').disabled;
+            })()"""))
         print("FLOW_G12_MOTION studio=true offline_unchanged=true reload=true themes=2 sizes=2", flush=True)
