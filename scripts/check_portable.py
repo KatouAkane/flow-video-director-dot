@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,9 +60,192 @@ def _run_checked(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str]
         raise RuntimeError(f"Command failed (exit {proc.returncode}): {' '.join(cmd)}")
 
 
+_STAT_CTIME_ATTRS = frozenset({"st_ctime_ns", "st_ctime"})
+_PATH_STAT_CALLS = frozenset({"lstat", "stat", "local_stat"})
+_WIN_GUARD_NAMES = frozenset({"_WINDOWS", "IS_WINDOWS", "WINDOWS"})
+_CSS_RULE_RE = re.compile(r"([^{}@;]+?)\{([^{}]+)\}")
+_CSS_HARDCODED_LIGHT_FG_RE = re.compile(r"(?<![-\w])color\s*:\s*(?:#fff\b|#ffffff\b|#fde68a\b|white\b)", re.I)
+_CSS_BG_DECL_RE = re.compile(r"(?<![-\w])background(?:-color)?\s*:\s*([^;]+)", re.I)
+_CSS_TRANSITION_RE = re.compile(r"(?<![-\w])transition\s*:\s*([^;]+)", re.I)
+_CSS_LIGHT_SURFACE_BGS = ("var(--cs-card", "var(--cs-muted", "var(--cs-lift", "var(--bg-", "var(--panel", "var(--s0", "var(--s1", "var(--s2", "var(--s3", "transparent", "none")
+
+
+def _call_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _stat_call_kind(node: ast.AST) -> str | None:
+    if not isinstance(node, ast.Call):
+        return None
+    name = _call_name(node)
+    if name == "fstat":
+        return "fstat"
+    if name in _PATH_STAT_CALLS:
+        return "pathstat"
+    return None
+
+
+def _is_windows_guard_expr(test: ast.AST) -> bool:
+    for sub in ast.walk(test):
+        if isinstance(sub, ast.Constant) and sub.value == "nt":
+            return True
+        if isinstance(sub, ast.Name) and sub.id in _WIN_GUARD_NAMES:
+            return True
+        if isinstance(sub, ast.Attribute) and sub.attr in ("platform", "system"):
+            return True
+    return False
+
+
+def _is_windows_guarded(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    cur = parents.get(node)
+    while cur is not None:
+        if isinstance(cur, (ast.If, ast.IfExp)) and _is_windows_guard_expr(cur.test):
+            return True
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+            break
+        cur = parents.get(cur)
+    return False
+
+
+def find_ntfs_stat_ctime_violations(source: str, filename: str) -> list[str]:
+    """Detect unguarded cross-kind lstat/stat vs fstat st_ctime_ns comparisons (Windows NTFS trap)."""
+    tree = ast.parse(source, filename=filename)
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+
+    unguarded_helpers: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            params = {a.arg for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)}
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and sub.attr in _STAT_CTIME_ATTRS
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id in params
+                    and not _is_windows_guarded(sub, parents)
+                ):
+                    unguarded_helpers.add(node.name)
+                    break
+
+    violations: list[str] = []
+    scopes: list[ast.AST] = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for scope in scopes:
+        var_kinds: dict[str, set[str]] = {}
+        for sub in ast.walk(scope):
+            if isinstance(sub, ast.Assign):
+                kind = _stat_call_kind(sub.value)
+                if kind:
+                    for tgt in sub.targets:
+                        if isinstance(tgt, ast.Name):
+                            var_kinds.setdefault(tgt.id, set()).add(kind)
+            elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)):
+                kind = _stat_call_kind(sub.value) if sub.value is not None else None
+                if kind and isinstance(sub.target, ast.Name):
+                    var_kinds.setdefault(sub.target.id, set()).add(kind)
+
+        def expr_kinds(expr: ast.AST) -> set[str]:
+            direct = _stat_call_kind(expr)
+            if direct:
+                return {direct}
+            if isinstance(expr, ast.Name):
+                return set(var_kinds.get(expr.id, ()))
+            return set()
+
+        helper_kinds: dict[str, set[str]] = {}
+        helper_lines: dict[str, int] = {}
+        for sub in ast.walk(scope):
+            if isinstance(sub, ast.Call):
+                cname = _call_name(sub)
+                if cname in unguarded_helpers:
+                    for arg in sub.args:
+                        ks = expr_kinds(arg)
+                        if ks:
+                            helper_kinds.setdefault(cname, set()).update(ks)
+                            helper_lines.setdefault(cname, getattr(sub, "lineno", 0))
+            elif isinstance(sub, (ast.Compare, ast.Set, ast.Tuple, ast.List)):
+                found: set[str] = set()
+                for inner in ast.walk(sub):
+                    if (
+                        isinstance(inner, ast.Attribute)
+                        and inner.attr in _STAT_CTIME_ATTRS
+                        and not _is_windows_guarded(inner, parents)
+                    ):
+                        found.update(expr_kinds(inner.value))
+                if {"fstat", "pathstat"}.issubset(found):
+                    violations.append(
+                        f"{filename}:{getattr(sub, 'lineno', 0)} unguarded lstat/stat vs fstat st_ctime_ns comparison"
+                    )
+            elif isinstance(sub, (ast.SetComp, ast.ListComp, ast.GeneratorExp)):
+                has_unguarded = any(
+                    isinstance(inner, ast.Attribute)
+                    and inner.attr in _STAT_CTIME_ATTRS
+                    and not _is_windows_guarded(inner, parents)
+                    for inner in ast.walk(sub.elt)
+                )
+                if has_unguarded:
+                    comp_kinds: set[str] = set()
+                    for gen in sub.generators:
+                        if isinstance(gen.iter, (ast.Tuple, ast.List, ast.Set)):
+                            for el in gen.iter.elts:
+                                comp_kinds.update(expr_kinds(el))
+                    if {"fstat", "pathstat"}.issubset(comp_kinds):
+                        violations.append(
+                            f"{filename}:{getattr(sub, 'lineno', 0)} unguarded lstat/stat vs fstat st_ctime_ns comprehension"
+                        )
+        for hname, ks in helper_kinds.items():
+            if {"fstat", "pathstat"}.issubset(ks):
+                violations.append(
+                    f"{filename}:{helper_lines[hname]} helper '{hname}' compares unguarded st_ctime_ns across lstat/stat and fstat"
+                )
+    return sorted(set(violations))
+
+
+def find_css_theme_violations(
+    css_text: str,
+    filename: str,
+    *,
+    allow_color_selectors: tuple[str, ...] = (),
+    allow_transition_selectors: tuple[str, ...] = (),
+) -> list[str]:
+    """Detect light-surface hardcoded #fff/#fde68a text and unsynced background-without-color transitions."""
+    stripped = re.sub(r"/\*[\s\S]*?\*/", "", css_text)
+    violations: list[str] = []
+    for match in _CSS_RULE_RE.finditer(stripped):
+        sel = " ".join(match.group(1).split())
+        body = match.group(2)
+        if _CSS_HARDCODED_LIGHT_FG_RE.search(body) and sel not in allow_color_selectors:
+            bg_m = _CSS_BG_DECL_RE.search(body)
+            bg_val = bg_m.group(1).strip() if bg_m else ""
+            is_pale_yellow = "#fde68a" in body.lower()
+            is_light_or_missing_bg = (not bg_val) or any(tok in bg_val for tok in _CSS_LIGHT_SURFACE_BGS)
+            if is_light_or_missing_bg or (is_pale_yellow and not re.search(r"rgba\(\s*(?:[0-4]?\d)\s*,|#[0-3]", bg_val)):
+                violations.append(
+                    f"{filename} [{sel}] hardcoded light/yellow foreground without explicit dark background (bg={bg_val or 'NONE'})"
+                )
+        tr_m = _CSS_TRANSITION_RE.search(body)
+        if tr_m and sel not in allow_transition_selectors:
+            tval = tr_m.group(1)
+            if re.search(r"\bbackground(?:-color)?\b", tval, re.I) and not re.search(r"(?<![-\w])color\b", tval, re.I):
+                violations.append(
+                    f"{filename} [{sel}] transition animates background without syncing color ({tval.strip()})"
+                )
+    return violations
+
+
 def _verify_syntax_and_codex_config(root: Path) -> None:
     py_count = 0
     ps_files: list[Path] = []
+    ntfs_violations: list[str] = []
+    css_violations: list[str] = []
+    self_path = Path(__file__).resolve()
+    studio_css_root = root / "skills" / "flow-director" / "studio_web" / "src" / "styles"
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_WALK_DIRS]
         base = Path(dirpath)
@@ -70,13 +254,24 @@ def _verify_syntax_and_codex_config(root: Path) -> None:
             if fname.endswith(".py"):
                 source = fpath.read_text(encoding="utf-8")
                 ast.parse(source, filename=str(fpath))
+                if fpath.resolve() != self_path and "tests" not in fpath.relative_to(root).parts:
+                    ntfs_violations.extend(find_ntfs_stat_ctime_violations(source, str(fpath.relative_to(root))))
                 py_count += 1
+            elif fname.endswith(".css") and (base == studio_css_root or fpath.name == "board.css"):
+                css_violations.extend(
+                    find_css_theme_violations(fpath.read_text(encoding="utf-8"), str(fpath.relative_to(root)))
+                )
             elif fname.endswith(".ps1"):
                 raw = fpath.read_bytes()
                 if b"\x00" in raw:
                     raise RuntimeError(f"NUL byte detected in PowerShell script: {fpath}")
                 raw.decode("utf-8")
                 ps_files.append(fpath)
+
+    if ntfs_violations:
+        raise RuntimeError("Windows NTFS lstat/fstat st_ctime_ns trap detected:\n  " + "\n  ".join(ntfs_violations))
+    if css_violations:
+        raise RuntimeError("Static CSS theme hygiene violation detected:\n  " + "\n  ".join(css_violations))
 
     codex_cfg = root / ".codex" / "config.toml"
     if codex_cfg.is_file():

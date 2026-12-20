@@ -106,7 +106,8 @@ def _sha(data: bytes) -> str:
 
 
 def _stamp(s: os.stat_result) -> tuple[int, ...]:
-    return (s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    base = (s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_size, s.st_mtime_ns)
+    return base if os.name == "nt" else base + (s.st_ctime_ns,)
 
 
 def _dir_id(s: os.stat_result) -> tuple[int, int]:

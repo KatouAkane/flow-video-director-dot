@@ -95,8 +95,9 @@ def _identity(fd: int, uid: int, *, directory: bool) -> tuple[int, int, int]:
 
 
 def _version(info: os.stat_result) -> tuple:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
-            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    base = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+            info.st_size, info.st_mtime_ns)
+    return base if os.name == "nt" else base + (info.st_ctime_ns,)
 
 
 @dataclass(slots=True)
