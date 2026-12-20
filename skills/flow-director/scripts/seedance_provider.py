@@ -145,7 +145,8 @@ def _body(work, images, text):
         aspect = draft.shot.aspect_ratio if slot.role in ('first_frame', 'last_frame') else None
         content.append({'type': 'image_url', 'image_url': {'url': _inline_image(data, aspect)}, 'role': slot.role})
     result = dict(model=draft.model, content=content, ratio=draft.ratio, duration=draft.duration,
-                  resolution=draft.resolution, generate_audio=False)
+                  resolution=draft.resolution, generate_audio=(
+                      draft.mode == 'ark_omni_images' and draft.audio_policy in ('keep_veo_dialogue', 'keep_asmr_foley')))
     if draft.omni_reference_task_type:
         result['omni_reference_task_type'] = draft.omni_reference_task_type
     return result

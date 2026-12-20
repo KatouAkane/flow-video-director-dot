@@ -29,6 +29,12 @@ TRACKS = {
     "A1_BGM_Ducked": ("A1_BGM_Ducked.wav", -1, "audio", "music"),
     "A2_Dialogue": ("A2_Dialogue.wav", -2, "audio", "dialogue"),
 }
+V1 = "flow-fcpxml-local/1"
+V2 = "flow-fcpxml-local/2"
+DIALOGUE = ("A2a_Dialogue", "A2b_Dialogue")
+TRACKS_V2 = {k: v for k, v in TRACKS.items() if k != "A2_Dialogue"}
+TRACKS_V2.update({role: (role + ".wav", -2-i, "audio", "dialogue") for i, role in enumerate(DIALOGUE)})
+
 MAX_BYTES = 18 * 1024**2
 MAX_RGBA_BYTES = 512 * 1024**2
 MAX_DTD_BYTES = 256 * 1024
@@ -46,43 +52,72 @@ def _json(value):
     return (json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
 
 
+def _validate_manifest(plan, spec):
+    io.require(type(spec) is dict, "g22_fcpxml_manifest_shape")
+    version = spec.get("schema_version")
+    keys = "schema_version animatic_manifest_sha256 fps duration_frames stem_stage tracks"
+    if version == V2 and "cut_audio_offsets" in spec:
+        keys += " cut_audio_offsets"
+    io.record(spec, keys, "g22_fcpxml_manifest_shape")
+    frames = plan["duration_frames"]
+    io.require(version in (V1, V2)
+        and spec["animatic_manifest_sha256"] == plan["manifest_sha256"]
+        and type(spec["fps"]) is int and spec["fps"] == FPS
+        and type(spec["duration_frames"]) is int and spec["duration_frames"] == frames
+        and type(frames) is int and type(plan["fps"]) is int and plan["fps"] == FPS
+        and io.sha(plan["manifest_sha256"]) and 1 <= frames <= anim.MAX_RENDER_FRAMES and len(plan["cuts"]) <= MAX_CUTS
+        and spec["stem_stage"] == "pre_master", "g22_fcpxml_timeline_binding")
+    tracks = TRACKS_V2 if version == V2 else TRACKS
+    rows = io.record(spec["tracks"], " ".join(tracks),
+                     "g22_fcpxml_six_tracks_required" if version == V2 else "g22_fcpxml_five_tracks_required")
+    names = set()
+    for role, (name, _, _, _) in tracks.items():
+        item = io.record(rows[role], "path sha256", "g22_fcpxml_track_shape")
+        p = anim.relative_ext(item["path"], Path(name).suffix)
+        io.require(p.casefold() not in names and io.sha(item["sha256"]), "g22_fcpxml_input_alias")
+        names.add(p.casefold())
+    return tracks
+
+
 def _capture_tracks(reader, path, expected_sha, capture, plan, reserved):
     io.require(io.sha(expected_sha), "g22_fcpxml_manifest_sha")
     path = anim.relative_ext(path, ".json")
     io.require(path.casefold() not in reserved, "g22_fcpxml_input_alias")
     doc = reader.capture(path, anim.WIRE_MAX)
     io.require(io.digest(doc) == expected_sha, "g22_fcpxml_manifest_changed")
-    spec = anim.load_json(doc, anim.WIRE_MAX,
-        "schema_version animatic_manifest_sha256 fps duration_frames stem_stage tracks",
-        "g22_fcpxml_manifest_shape")
-    frames = plan["duration_frames"]
-    io.require(spec["schema_version"] == "flow-fcpxml-local/1"
-        and spec["animatic_manifest_sha256"] == capture.hash
-        and type(spec["fps"]) is int and spec["fps"] == FPS
-        and type(spec["duration_frames"]) is int and spec["duration_frames"] == frames
-        and 1 <= frames <= anim.MAX_RENDER_FRAMES and len(plan["cuts"]) <= MAX_CUTS
-        and spec["stem_stage"] == "pre_master", "g22_fcpxml_timeline_binding")
-    rows = io.record(spec["tracks"], " ".join(TRACKS), "g22_fcpxml_five_tracks_required")
+    spec = io.json_object(doc, anim.WIRE_MAX, "g22_fcpxml_manifest_shape")
+    tracks = _validate_manifest(plan, spec)
     names = reserved | {path.casefold()}
     contents = {}
     digests = set()
-    for role, (name, _, _, _) in TRACKS.items():
-        item = io.record(rows[role], "path sha256", "g22_fcpxml_track_shape")
-        p = anim.relative_ext(item["path"], Path(name).suffix)
-        io.require(p.casefold() not in names and io.sha(item["sha256"]), "g22_fcpxml_input_alias")
+    for role in tracks:
+        item = spec["tracks"][role]
+        p = item["path"]
+        io.require(p.casefold() not in names, "g22_fcpxml_input_alias")
         names.add(p.casefold())
         contents[role] = reader.capture(p, MAX_BYTES)
         h = io.digest(contents[role])
         io.require(h == item["sha256"], "g22_fcpxml_track_changed")
         io.require(h not in digests, "g22_fcpxml_duplicate_source")
         digests.add(h)
-    return contents, names
+    return contents, names, spec
 
 
-def _pcm(body, frames):
-    rate, count = anim.wav_clock(body, frames)
+def _pcm(body, frames, version):
+    if version == V2:
+        try:
+            with wave.open(BytesIO(body), "rb") as w:
+                rate, count = w.getframerate(), w.getnframes()
+                io.require(rate in (24000, 44100, 48000) and count == (frames * rate + FPS // 2) // FPS
+                           and (w.getnchannels(), w.getsampwidth(), w.getcomptype()) == (2, 2, "NONE"),
+                           "g22_master_clock")
+        except (wave.Error, EOFError):
+            raise io.EvidenceError("g22_invalid_master") from None
+    else:
+        rate, count = anim.wav_clock(body, frames)
     with wave.open(BytesIO(body), "rb") as w:
         samples = w.readframes(count)
+    io.require(len(samples) == count * 4, "g22_master_truncated")
     return rate, count, io.digest(samples), any(samples)
 
 
@@ -145,14 +180,78 @@ def _check_video(ffmpeg, ffprobe, path, *, frames, alpha, size):
         transparent_pixels_present=transparent, visible_alpha_pixels_present=visible)
 
 
-def _xml(plan, size, sample_rate):
+def _layout(plan, spec):
+    """Partition each full-length stem once. Only the selected lane crosses a picture edit."""
+    version = spec["schema_version"]
+    io.require(version in (V1, V2), "g22_fcpxml_version")
+    tracks = TRACKS_V2 if version == V2 else TRACKS
+    cuts = plan["cuts"]
+    frames = plan["duration_frames"]
+    io.require(type(frames) is int and 1 <= frames <= anim.MAX_RENDER_FRAMES
+               and 1 <= len(cuts) <= MAX_CUTS, "g22_fcpxml_duration")
+    offsets = spec.get("cut_audio_offsets", {})
+    ids = {cut["cut_id"] for cut in cuts}
+    io.require(type(offsets) is dict and offsets.keys() <= ids and len(ids) == len(cuts)
+               and (version == V2 or "cut_audio_offsets" not in spec), "g22_fcpxml_offset_keys")
+    windows = []
+    selected = {key: [] for key in DIALOGUE}
+    for i, cut in enumerate(cuts):
+        start, end = cut["start_frame"], cut["end_frame"]
+        io.require(type(start) is int and type(end) is int and 0 <= start < end <= frames
+                   and type(cut["duration_frames"]) is int and end - start == cut["duration_frames"]
+                   and start == (cuts[i-1]["end_frame"] if i else 0), "g22_fcpxml_cut_bounds")
+        windows.append({key: (start, end) for key in tracks})
+        if cut["cut_id"] not in offsets:
+            continue
+        row = offsets[cut["cut_id"]]
+        io.require(type(row) is dict and row.keys() <= {"audio_lead_ms", "audio_tail_ms", "dialogue_track"},
+                   "g22_fcpxml_offset_shape")
+        role = row.get("dialogue_track", DIALOGUE[0])
+        lead, tail = row.get("audio_lead_ms", 0), row.get("audio_tail_ms", 0)
+        io.require(role in DIALOGUE and all(type(x) is int and x >= 0 for x in (lead, tail)),
+                   "g22_fcpxml_offset_value")
+        lo = start - (lead * FPS + 500) // 1000
+        hi = end + (tail * FPS + 500) // 1000
+        io.require(0 <= lo < hi <= frames, "g22_fcpxml_audio_bounds")
+        selected[role].append((i, lo, hi))
+    io.require(cuts[-1]["end_frame"] == frames, "g22_fcpxml_cut_bounds")
+    for role, segments in selected.items():
+        # Keep unassigned audio in the gaps but never duplicate samples on a lane.
+        cursor = 0
+        for i, lo, hi in segments:
+            io.require(cursor <= lo, "g22_fcpxml_same_lane_overlap")
+            cursor = hi
+            windows[i][role] = (lo, hi)
+            for j in range(i - 1, -1, -1):
+                if cuts[j]["end_frame"] <= lo:
+                    break
+                if role in windows[j]:
+                    a, b = windows[j][role]
+                    if a < lo:
+                        windows[j][role] = (a, min(b, lo))
+                    else:
+                        del windows[j][role]
+            for j in range(i + 1, len(cuts)):
+                if cuts[j]["start_frame"] >= hi:
+                    break
+                if role in windows[j]:
+                    a, b = windows[j][role]
+                    if b > hi:
+                        windows[j][role] = (max(a, hi), b)
+                    else:
+                        del windows[j][role]
+    return tracks, windows
+
+
+def _xml(plan, size, sample_rate, spec=None):
+    tracks, windows = _layout(plan, spec if spec is not None else {"schema_version": V1})
     root = ET.Element("fcpxml", version=VERSION)
     resources = ET.SubElement(root, "resources")
     ET.SubElement(resources, "format", id="r1", frameDuration=clock(1),
         width=str(size[0]), height=str(size[1]))
     refs = {}
     full = clock(plan["duration_frames"])
-    for n, (role, (filename, lane, _, _)) in enumerate(TRACKS.items(), 2):
+    for n, (role, (filename, lane, _, _)) in enumerate(tracks.items(), 2):
         refs[role] = f"r{n}"
         video = lane >= 0
         flags = ({"hasVideo": "1", "hasAudio": "0", "format": "r1"} if video else
@@ -165,25 +264,27 @@ def _xml(plan, size, sample_rate):
     sequence = ET.SubElement(project, "sequence", format="r1", duration=full, tcStart="0s",
         tcFormat="NDF", audioLayout="stereo", audioRate="48k")
     spine = ET.SubElement(sequence, "spine")
-    for cut in plan["cuts"]:
+    for cut, window in zip(plan["cuts"], windows, strict=True):
         start, duration = clock(cut["start_frame"]), clock(cut["duration_frames"])
         label = cut["cut_id"]
         host = ET.SubElement(spine, "asset-clip", ref=refs["V1_BG"], name=f"V1_BG {label}",
             start=start, offset=start, duration=duration, srcEnable="video", videoRole="video")
-        for role, (_, lane, element, role_value) in TRACKS.items():
-            if lane:
+        for role, (_, lane, element, role_value) in tracks.items():
+            if lane and role in window:
+                lo, hi = window[role]
                 # The connected clip offset is in host source time. The host
                 # in-point is the same absolute ordinal in this model.
                 ET.SubElement(host, element, ref=refs[role], name=f"{role} {label}",
-                    lane=str(lane), start=start, offset=start, duration=duration, role=role_value)
+                    lane=str(lane), start=clock(lo), offset=clock(lo), duration=clock(hi-lo), role=role_value)
     ET.indent(root)
     return (b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' +
             ET.tostring(root, encoding="utf-8") + b"\n")
 
 
 
-def validate_xml(document, plan, size, sample_rate):
-    """Check the exact local five-track profile independently of optional DTD tooling."""
+def validate_xml(document, plan, size, sample_rate, spec=None):
+    """Check structure, lane identity and exact rational coverage, without optional DTD tooling."""
+    tracks, windows = _layout(plan, spec if spec is not None else {"schema_version": V1})
     def check(ok, reason):
         io.require(ok, "g22_fcpxml_" + reason)
 
@@ -196,7 +297,7 @@ def validate_xml(document, plan, size, sample_rate):
         q = Fraction(frames, 24)
         return str(q) + "s"
 
-    check(FPS == 24 and sample_rate in (24000, 48000), "timebase")
+    check(FPS == 24 and sample_rate in ((24000, 44100, 48000) if tracks is TRACKS_V2 else (24000, 48000)), "timebase")
     header = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n'
     check(document.startswith(header) and b"<!" not in document[len(header):], "doctype")
     try:
@@ -205,16 +306,16 @@ def validate_xml(document, plan, size, sample_rate):
         raise io.EvidenceError("g22_fcpxml_malformed", 4) from None
     node(root, "fcpxml", 2, version="1.9")
     resources, project = root
-    node(resources, "resources", 6)
+    node(resources, "resources", 1 + len(tracks))
     node(resources[0], "format", 0, id="r1", frameDuration="1/24s",
          width=str(size[0]), height=str(size[1]))
     frames = plan["duration_frames"]
     check(type(frames) is int and 0 < frames <= anim.MAX_RENDER_FRAMES, "duration")
     full = time(frames)
     refs = {}
-    for asset, (role, (filename, lane, _, _)) in zip(resources[1:], TRACKS.items(), strict=True):
+    for asset, (role, (filename, lane, _, _)) in zip(resources[1:], tracks.items(), strict=True):
         rid = asset.get("id", "")
-        check(re.fullmatch(r"r[2-6]", rid) and rid not in refs.values(), "asset_id")
+        check(rid in {f"r{i}" for i in range(2, len(tracks)+2)} and rid not in refs.values(), "asset_id")
         refs[role] = rid
         flags = (dict(hasVideo="1", hasAudio="0", format="r1") if lane >= 0 else
                  dict(hasVideo="0", hasAudio="1", audioSources="1", audioChannels="2",
@@ -228,16 +329,23 @@ def validate_xml(document, plan, size, sample_rate):
     node(spine, "spine", len(plan["cuts"]))
     cursor = 0
     used = set()
-    for host, cut in zip(spine, plan["cuts"], strict=True):
+    next_frame = dict.fromkeys(tracks, 0)
+    for host, cut, window in zip(spine, plan["cuts"], windows, strict=True):
         length = cut["duration_frames"]
         check(type(length) is int and length > 0 and cut["start_frame"] == cursor
               and cursor + length == cut["end_frame"] <= frames, "cut_bounds")
-        for clip, (role, (_, lane, tag, kind)) in zip([host, *host], TRACKS.items(), strict=True):
+        check(len(host) + 1 == len(window), "lane_count")
+        for clip, role in zip([host, *host], window, strict=True):
+            _, lane, tag, kind = tracks[role]
+            lo, hi = window[role]
+            check(next_frame[role] == lo < hi <= frames, "lane_bounds")
+            next_frame[role] = hi
             flags = dict(lane=str(lane), role=kind) if lane else dict(srcEnable="video", videoRole="video")
-            node(clip, tag, 0 if lane else 4, ref=refs[role], name=role + " " + cut["cut_id"],
-                 start=time(cursor), offset=time(cursor), duration=time(length), **flags)
+            node(clip, tag, 0 if lane else len(window)-1, ref=refs[role], name=role + " " + cut["cut_id"],
+                 start=time(lo), offset=time(lo), duration=time(hi-lo), **flags)
             used.add(clip.attrib["ref"])
         cursor += length
+    check(all(x == frames for x in next_frame.values()), "lane_coverage")
     check(cursor == frames and used == set(refs.values()), "coverage")
 
 
@@ -266,33 +374,65 @@ def _dtd(reader, path, expected, used, work, document):
     return {"status": "caller_pinned_dtd_valid", "sha256": expected, "exit_code": 0}
 
 
+def verify(document, plan, size, spec, contents, master, *, xml_sha256):
+    """Verify captured media against the pinned track spec and a trusted animatic plan."""
+    tracks = _validate_manifest(plan, spec)
+    frames = plan["duration_frames"]
+    version = spec["schema_version"]
+    io.require(io.digest(document) == xml_sha256, "g22_fcpxml_evidence_binding")
+    if "declared_media" in plan:
+        io.require(io.digest(master) == plan["declared_media"].get(plan["master"]), "g22_master_changed")
+    io.require(set(contents) == set(spec["tracks"]) == set(tracks), "g22_fcpxml_track_set")
+    rate, count, master_pcm, _ = _pcm(master, frames, version)
+    evidence = {}
+    audio_hashes = {master_pcm}
+    hashes = set()
+    for role, (_, lane, _, _) in tracks.items():
+        data = contents[role]
+        digest = io.digest(data)
+        io.require(0 < len(data) <= MAX_BYTES and digest == spec["tracks"][role]["sha256"]
+                   and digest not in hashes, "g22_fcpxml_track_changed")
+        hashes.add(digest)
+        if lane < 0:
+            sr, length, pcm, audible = _pcm(data, frames, version)
+            io.require(sr == rate and length == count and audible and pcm not in audio_hashes,
+                       "g22_fcpxml_stems_not_independent_same_clock")
+            audio_hashes.add(pcm)
+            evidence[role] = dict(start_frame=0, frames=frames, pcm_sha256=pcm,
+                sample_rate=sr, sample_frames=length, encoding="s16le", channels=2)
+    validate_xml(document, plan, size, rate, spec)
+    return evidence
+
+
+def compile_edit(plan, size, spec, contents, master):
+    """In-memory interface for hosts supplying already decoded/checked video planes."""
+    _validate_manifest(plan, spec)
+    version = spec["schema_version"]
+    rate, _, master_pcm, _ = _pcm(master, plan["duration_frames"], version)
+    document = _xml(plan, size, rate, spec)
+    evidence = verify(document, plan, size, spec, contents, master, xml_sha256=io.digest(document))
+    return document, evidence, master_pcm
+
+
 def export(args):
     io.preview_output(args.out, args.input_root)
     with io.pin_inputs(args.input_root) as reader:
         capture = anim.Capture(reader, args.animatic_manifest, args.animatic_manifest_sha256)
         plan = anim.build_plan(capture)
         protected = {x.casefold() for x in capture.files} | {args.animatic_manifest.casefold()}
-        contents, used = _capture_tracks(reader, args.tracks_manifest,
+        contents, used, spec = _capture_tracks(reader, args.tracks_manifest,
             args.tracks_manifest_sha256, capture, plan, protected)
         frames = plan["duration_frames"]
         master = capture.read(plan["master"], anim.MASTER_MAX)
-        rate, count, master_pcm, _ = _pcm(master, frames)
+        tracks, _ = _layout(plan, spec)
         evidence = {}
-        audio_hashes = {master_pcm}
-        for role in ("A1_BGM_Ducked", "A2_Dialogue"):
-            sr, length, digest, audible = _pcm(contents[role], frames)
-            io.require(sr == rate and length == count and audible and digest not in audio_hashes,
-                "g22_fcpxml_stems_not_independent_same_clock")
-            audio_hashes.add(digest)
-            evidence[role] = dict(start_frame=0, frames=frames, pcm_sha256=digest,
-                sample_rate=sr, sample_frames=length, encoding="s16le", channels=2)
         ffmpeg, ffprobe = anim.resolve_tool("ffmpeg"), anim.resolve_tool("ffprobe")
         size = None
         rgba_hashes = set()
         with tempfile.TemporaryDirectory(prefix="flow-g22-fcpxml-") as temp:
             work = Path(temp).resolve()
             for role in ("V1_BG", "V2_Char", "V3_FX"):
-                source = work / TRACKS[role][0]
+                source = work / tracks[role][0]
                 anim.put(source, contents[role])
                 size, info = _check_video(ffmpeg, ffprobe, source, frames=frames,
                     alpha=(role != "V1_BG"), size=size)
@@ -300,10 +440,10 @@ def export(args):
                 io.require(digest not in rgba_hashes, "g22_fcpxml_duplicate_decoded_video")
                 rgba_hashes.add(digest)
                 evidence[role] = info
-            document = _xml(plan, size, rate)
-            validate_xml(document, plan, size, rate)
+            document, audio, master_pcm = compile_edit(plan, size, spec, contents, master)
+            evidence.update(audio)
             dtd = _dtd(reader, args.dtd, args.dtd_sha256, used, work, document)
-        files = {TRACKS[role][0]: data for role, data in contents.items()}
+        files = {tracks[role][0]: data for role, data in contents.items()}
         files["edit.fcpxml"] = document
         report = dict(schema_version="flow-fcpxml-evidence/1", status="local_five_track_package",
             fcpxml_version=VERSION, episode_id=plan["episode_id"], fps=FPS, duration_frames=frames,
@@ -314,9 +454,12 @@ def export(args):
             source_tracks_manifest_sha256=args.tracks_manifest_sha256,
             tracks={role: evidence[role] | {"file": filename, "lane": lane,
                 "file_sha256": io.digest(files[filename])}
-                for role, (filename, lane, _, _) in TRACKS.items()},
+                for role, (filename, lane, _, _) in tracks.items()},
             xml_sha256=io.digest(document),
             cuts=[{k: cut[k] for k in ("cut_id", "start_frame", "end_frame")} for cut in plan["cuts"]])
+        if spec["schema_version"] == V2:
+            report.update(schema_version="flow-fcpxml-evidence/2", status="local_six_track_package",
+                          cut_audio_offsets=spec.get("cut_audio_offsets", {}))
         files["fcpxml_report.json"] = _json(report)
         io.publish(args.out, files, inputs=args.input_root, verify=reader.recheck)
     return report

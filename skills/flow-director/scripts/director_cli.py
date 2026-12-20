@@ -19,7 +19,7 @@ ALLOWED_ACTIONS = frozenset({
     "validate", "quote", "board", "export-draft", "qa-cutout",
     "qa-frames", "clean-patch", "audio-plan", "colab-pack", "assemble",
     "qa-audio", "close-loop", "build-timeline", "upscale", "serve", "render-pack", "bunko",
-    "render-pv",
+    "render-pv", "video-backend", "satsuei",
 })
 
 
@@ -40,6 +40,19 @@ def parser():
             p.add_argument("--universe", help="读取工程内的 24fps 整集 JSON；- 从标准输入读取")
         if name == "export-draft":
             p.add_argument("--clips", required=True, help="JSON array with shot_id and path")
+    p = commands.add_parser("video-backend", help="离线编译 L0–L4 后端任务包")
+    p.add_argument("--level", choices=("L0", "L1", "L2", "L3", "L4"))
+    p.add_argument("--vram-gb", type=int)
+    p.add_argument("--plan", help="L4 受控浏览器工程")
+    p.add_argument("--private-provider")
+    p.add_argument("--overnight-auto-teardown", action="store_true")
+    p.add_argument("--out", help="写入 JSON 任务包")
+    p = commands.add_parser("satsuei", help="12fps 拍二 / 24fps 摄影")
+    p.add_argument("--background", required=True)
+    p.add_argument("--characters", nargs="+", required=True, help="按动作顺序传入透明 PNG")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--settings", help="滤镜和相机参数 JSON")
+    p.add_argument("--out", required=True, help="新 PNG 目录或 MP4 文件")
     p = commands.add_parser("rig-preview", help="本机线框预演")
     p.add_argument("--plan", required=True)
     p.add_argument("--shot-id", required=True)
@@ -231,6 +244,16 @@ def main(argv=None):
         action = args.action
         if action == "validate":
             result = {"valid": True}
+        elif action == "video-backend":
+            from .video_backend_provider import VideoBackendProvider, write_package
+            result = VideoBackendProvider().compile(args.level, vram_gb=args.vram_gb, plan=plan,
+                private_provider=args.private_provider, overnight_auto_teardown=args.overnight_auto_teardown)
+            if args.out:
+                write_package(args.out, result)
+        elif action == "satsuei":
+            from .satsuei_kitchen import render
+            result = render(args.background, args.characters, args.out, seed=args.seed,
+                            settings=read_json(args.settings) if args.settings else None)
         elif action == "rig-preview":
             from .camera_rig_3d import compile_blender_rig_bundle, render_local_wireframe_preview
             shot = next((x for x in plan["shots"] if x["shot_id"] == args.shot_id

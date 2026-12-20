@@ -9,6 +9,7 @@ resolver before building a package. No legacy plan calls this module.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from dataclasses import dataclass
 from typing import Literal, TypeVar, cast
 
@@ -30,7 +31,7 @@ Role = ArkRole | Literal[
 ErrorCode = Literal[
     "invalid_shape", "unsupported_tier", "unsupported_mode", "unsupported_model",
     "invalid_reference", "reference_roles", "unsupported_aspect", "invalid_duration",
-    "invalid_option",
+    "invalid_option", "invalid_budget", "budget_cap_exceeded",
 ]
 
 _TIERS: tuple[Tier, ...] = (
@@ -48,7 +49,7 @@ _INGREDIENTS: tuple[Role, ...] = (
 )
 _ROLES: tuple[Role, ...] = (*_ARK_ROLES, *_INGREDIENTS, "musewish_dry_vocal_segment")
 _BASE = ("shot_id", "provider_tier", "mode", "aspect_ratio", "timeline_ms", "references")
-_OPTIONAL = ("draft_height", "render_seconds", "audio_policy", "model")
+_OPTIONAL = ("draft_height", "render_seconds", "audio_policy", "model", "allow_omni_audio")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", re.ASCII)
 _Choice = TypeVar("_Choice", bound=str)
 
@@ -116,9 +117,46 @@ class ArkRequestDraft:
     omni_reference_task_type: Literal["reference"] | None
     resolution: Literal["720p"] = "720p"
     kind: Literal["ark_request_draft"] = "ark_request_draft"
+    audio_policy: AudioPolicy = "mute_for_mv"
+    omni_audio_default_muted: bool = False
 
 
 Plan = MotionPlan | VeoIngredientsDraft | ArkRequestDraft
+DEFAULT_BATCH_CREDITS = 500
+DEFAULT_BATCH_USD = 50
+
+
+def check_batch_budget(credits: int, usd: Decimal, *,
+                       max_batch_credits: int = DEFAULT_BATCH_CREDITS,
+                       max_batch_usd: int | float = DEFAULT_BATCH_USD) -> None:
+    if (type(max_batch_credits) is not int or max_batch_credits < 0
+            or type(max_batch_usd) not in (int, float)):
+        raise PlanningError("invalid_budget")
+    limit = Decimal(str(max_batch_usd))
+    if not limit.is_finite() or limit < 0:
+        raise PlanningError("invalid_budget")
+    if credits > max_batch_credits or usd > limit:
+        raise PlanningError("budget_cap_exceeded")
+
+
+def plan_batch(rows, *, max_batch_credits=DEFAULT_BATCH_CREDITS, max_batch_usd=DEFAULT_BATCH_USD):
+    """Plan an entire priced batch. Unit prices are caller-provided upper bounds, never approval."""
+    if type(rows) not in (list, tuple) or not rows:
+        raise PlanningError("invalid_shape")
+    plans = []
+    credits, usd = 0, Decimal(0)
+    for row in rows:
+        item = _closed(row, ("spec", "unit_credits", "unit_usd", "candidates"))
+        n, c, d = item["candidates"], item["unit_credits"], item["unit_usd"]
+        if (type(n) is not int or n < 1 or type(c) is not int or c < 0
+                or type(d) not in (int, float) or not Decimal(str(d)).is_finite() or d < 0):
+            raise PlanningError("invalid_budget")
+        plans.append(plan_shot(item["spec"]))
+        credits += c * n
+        usd += Decimal(str(d)) * n
+    check_batch_budget(credits, usd, max_batch_credits=max_batch_credits, max_batch_usd=max_batch_usd)
+    return dict(plans=tuple(plans), total_flow_credits=credits, total_usd=float(usd),
+                requires_double_confirm=credits > 200)
 
 
 def _closed(value: object, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> dict[str, object]:
@@ -227,7 +265,15 @@ def _veo(shot: Shot, refs: tuple[Reference, ...], data: dict[str, object]) -> Ve
 
 
 def _ark(shot: Shot, mode: ArkMode, refs: tuple[Reference, ...], data: dict[str, object]) -> ArkRequestDraft:
-    _options(data, "render_seconds", "model")
+    omni = mode == "ark_omni_images"
+    optional = ("audio_policy", "allow_omni_audio") if omni else ()
+    _options(data, "render_seconds", "model", *(key for key in optional if key in data))
+    allow = data.get("allow_omni_audio", False)
+    if type(allow) is not bool:
+        raise PlanningError("invalid_option")
+    policy = _select(data.get("audio_policy", "mute_for_mv"), _AUDIO, "invalid_option")
+    if policy != "mute_for_mv" and not allow:
+        raise PlanningError("invalid_option")
     model = _select(data["model"], _MODELS, "unsupported_model")
     newer = model == "doubao-seedance-2-5-260628"
     duration = _duration(data["render_seconds"], 4, 30 if newer else 15)
@@ -248,7 +294,8 @@ def _ark(shot: Shot, mode: ArkMode, refs: tuple[Reference, ...], data: dict[str,
     )
     return ArkRequestDraft(
         shot, mode, model, image_slots, "adaptive" if adaptive else shot.aspect_ratio, duration,
-        "reference" if newer and mode == "ark_omni_images" else None,
+        "reference" if newer and omni else None,
+        audio_policy=policy, omni_audio_default_muted=omni and "audio_policy" not in data,
     )
 
 

@@ -18,7 +18,7 @@ from datetime import date
 from enum import Enum
 from typing import Literal
 
-from .f1_provider_planner import ArkRequestDraft, MotionPlan, Plan, Role, VeoIngredientsDraft, plan_shot
+from .f1_provider_planner import DEFAULT_BATCH_CREDITS, ArkRequestDraft, MotionPlan, Plan, Role, VeoIngredientsDraft, plan_shot
 
 Purpose = Literal["mixed_review", "manual_ingredients", "ark_request_draft"]
 Venue = Literal["local", "cloud_compute", "google_flow_manual", "ark_cn_draft"]
@@ -112,6 +112,7 @@ class Budget:
     max_cny_fen: int | None
     max_usd_cents: int | None
     flow_confirm_threshold: int = 200
+    max_batch_credits: int = DEFAULT_BATCH_CREDITS
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +327,7 @@ def build_quote(snapshot: QuoteInput) -> Gate0Quote:
     scope_sha = _scope_digest(scope)
     if (type(budget) is not Budget or not _token(budget.policy_id)
             or not _date_range(budget.observed_on, budget.valid_through)
+            or not _bounded_int(budget.max_batch_credits, 0, _MAX_AMOUNT)
             or not _bounded_int(budget.flow_confirm_threshold, 1, _MAX_AMOUNT)
             or any(v is not None and not _bounded_int(v, 0, _MAX_AMOUNT)
                    for v in (budget.max_flow_credits, budget.max_cny_fen, budget.max_usd_cents))):
@@ -335,6 +337,8 @@ def build_quote(snapshot: QuoteInput) -> Gate0Quote:
     lines = tuple(_quote_line(w, scope, prices.get(w.plan.shot.shot_id), snapshot.as_of) for w in work)
     reasons: set[str] = {line.state for line in lines if line.state not in ("local_zero", "priced")}
     flow, yuan = _total(lines, "flow_credits"), _total(lines, "cny_fen")
+    if flow is not None and flow > budget.max_batch_credits:
+        reasons.add("budget_cap_exceeded")
     commercial = [line.work.venue for line in lines if line.currency is not None]
     if not budget.observed_on <= snapshot.as_of <= budget.valid_through:
         reasons.add("budget_stale")

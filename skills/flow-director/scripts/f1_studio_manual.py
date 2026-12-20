@@ -70,6 +70,7 @@ class ShotChoice:
     render_seconds: int | None = None
     model: ArkModel | None = None
     audio_policy: AudioPolicy | None = None
+    allow_omni_audio: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,7 +245,7 @@ def _shot_input(plan: dict, shot: dict, choice: ShotChoice) -> ShotInput:
              if a.declared_aspect_ratio is not None else {})} for a in choice.assets]
     raw = {"shot_id": choice.shot_id, "provider_tier": choice.tier, "mode": choice.mode,
            "aspect_ratio": plan["aspect_ratio"], "timeline_ms": int(ms), "references": refs}
-    for k in ("draft_height", "model", "render_seconds", "audio_policy"):
+    for k in ("draft_height", "model", "render_seconds", "audio_policy", "allow_omni_audio"):
         if (v := getattr(choice, k)) is not None:
             raw[k] = v
     plan_shot(raw)

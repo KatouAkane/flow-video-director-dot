@@ -12,7 +12,7 @@ import struct
 import subprocess
 import tempfile
 import time
-from threading import Thread
+from threading import Thread, Timer
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -289,10 +289,22 @@ def _run_ffmpeg(cmd, images=None, *, timeout=None):
                 del tail[:-65536]
 
         reader = Thread(target=drain_stderr, name="flow-ffmpeg-stderr")
+        # wait(timeout) alone cannot interrupt a blocked write to image2pipe.
+        expired = False
+
+        def expire():
+            nonlocal expired
+            if proc.poll() is None:
+                expired = True
+                proc.kill()
+
+        watchdog = Timer(timeout, expire) if timeout is not None and images is not None else None
         started = False
         try:
             reader.start()
             started = True
+            if watchdog:
+                watchdog.start()
             pipe_error = None if images is None else _feed_pngs(proc.stdin, images)
             code = proc.wait(timeout=timeout)
         except BaseException:
@@ -305,8 +317,13 @@ def _run_ffmpeg(cmd, images=None, *, timeout=None):
                     pass  # Keep the original capture/process failure.
             raise
         finally:
+            if watchdog and watchdog.ident is not None:
+                watchdog.cancel()
+                watchdog.join()
             if started:
                 reader.join()
+        if expired:
+            raise subprocess.TimeoutExpired(cmd, timeout, stderr=bytes(tail))
     return code, bytes(tail), pipe_error
 
 
@@ -323,11 +340,11 @@ def _probe_encoder(ffmpeg, fps, width, height):
     raise subprocess.CalledProcessError(code, cmd, stderr=stderr)
 
 
-def _encode(ffmpeg, images, dest, fps, codec):
+def _encode(ffmpeg, images, dest, fps, codec, *, timeout=None):
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-xerror",
            "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "pipe:0",
            "-c:v", codec, "-pix_fmt", "yuv420p", str(dest)]
-    code, stderr, pipe_error = _run_ffmpeg(cmd, images)
+    code, stderr, pipe_error = _run_ffmpeg(cmd, images, timeout=timeout)
     if code != 0:
         if codec == "h264_nvenc" and _nvenc_unavailable(stderr):
             return False

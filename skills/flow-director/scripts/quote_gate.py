@@ -484,6 +484,14 @@ def estimate_quote(plan):
         if isinstance(configured, int) and not isinstance(configured, bool) and configured >= 1
         else MAX_SINGLE_RUN_THRESHOLD
     )
+    # The installed quotation probe runs with just this file and its schema.
+    limits = SCHEMA["properties"]["quote_budget"]["properties"]
+    credit_cap = budget.get("max_batch_credits", limits["max_batch_credits"]["default"])
+    usd_cap = budget.get("max_batch_usd", limits["max_batch_usd"]["default"])
+    if (type(credit_cap) is int and type(usd_cap) in (int, float) and math.isfinite(usd_cap)
+            and (credits > credit_cap or usd > Decimal(str(usd_cap)))):
+        errors.append("budget_cap_exceeded")
+        rows.append("\nBlocked: budget_cap_exceeded")
     double = credits > effective_threshold
     proceed = not errors and budget.get("approved_by_user") is True and (not double or budget.get("double_confirmed") is True)
     ratio = round(100 * credits / pool, 3) if pool else None
