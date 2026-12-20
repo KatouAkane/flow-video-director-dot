@@ -22,7 +22,7 @@ def _snapshot(plan, shot, saved):
     end = round(shot["duration_sec"] * 1000)
     fps = 50 if plan["fps"] == 50 else 60
     focal = 35
-    keys = [dict(ms=0, pose=[0, 0, 36], ease=[1, 0, 1, 0]),
+    keys = [dict(ms=0, pose=[0, 0, 36], ease=[.25, .1, .25, 1]),
             dict(ms=end * 4 // 5, pose=[8, 0, 36], ease=[.25, .1, .25, 1]),
             dict(ms=end, pose=[12, 2, 24], ease=[0, 0, 1, 1])]
     if "comp_layers" in shot:

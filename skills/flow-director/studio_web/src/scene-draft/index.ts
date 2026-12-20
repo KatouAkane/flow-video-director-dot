@@ -10,7 +10,7 @@ type Key = { ms: number; pose: XYZ; ease: Ease };
 const endMs = 3000;
 const graphW = 320, graphH = 112, pad = 10;
 const initial = (duration = endMs): Key[] => [
-  { ms: 0, pose: [0, 0, 36], ease: [1, 0, 1, 0] },
+  { ms: 0, pose: [0, 0, 36], ease: [.25, .1, .25, 1] },
   { ms: Math.floor(duration * 4 / 5), pose: [8, 0, 36], ease: [.25, .1, .25, 1] },
   { ms: duration, pose: [12, 2, 24], ease: [0, 0, 1, 1] },
 ];
@@ -101,8 +101,17 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
   graph.dataset.role = "curve";
   graph.setAttribute("preserveAspectRatio", "xMidYMid meet");
   graph.style.touchAction = "none";
+  const xPixel = (v: number) => pad + v * (graphW - 2 * pad);
+  const yPixel = (v: number) => pad + (2 - v) * (graphH - 2 * pad) / 4;
+  for (let i = 0; i <= 4; i++) {
+    svg(graph, "path", { d: `M${xPixel(i / 4)} ${pad}V${graphH - pad} M${pad} ${yPixel(i - 2)}H${graphW - pad}`,
+      stroke: "var(--muted)", opacity: ".35" });
+  }
+  const arms = [0, 1].map(k => svg(graph, "line", { x1: String(xPixel(k)), y1: String(yPixel(k)),
+    stroke: "var(--muted)", "stroke-dasharray": "4 2" }));
   const trace = svg(graph, "path", { fill: "none", stroke: "var(--text)", "stroke-width": "2" });
-  const grab = [svg(graph, "circle", { r: "8", fill: "var(--text)" }), svg(graph, "circle", { r: "8", fill: "var(--text)" })];
+  const grab = ["var(--cyan)", "var(--amber)"].map(fill =>
+    svg(graph, "circle", { r: "8", fill, stroke: "var(--slot)" }));
   // Paint the first draggable handle above its peer when their draft positions coincide.
   grab[0].dataset.handle = "0";
   grab[1].dataset.handle = "1";
@@ -110,7 +119,10 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
   const projection = svg(panel, "svg", { viewBox: "0 0 320 180", width: "100%", height: "180",
     role: "img", "aria-label": "2.5D 视差示意，不是渲染成片" });
   projection.dataset.role = "planes";
-  scope.after(projection, graph);
+  const preview = el(panel, "div");
+  preview.className = "motion-preview";
+  preview.append(projection, graph);
+  scope.after(preview);
   const proxy = [
     { xyz: [-12, 2, -24], order: 0, w: 12, h: 8 },
     { xyz: [2, 0, 25], order: 1, w: 3, h: 2 },
@@ -120,8 +132,6 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
   let animation: number | null = null;
   let drag: { pointer: number; handle: number } | null = null;
   const allowed = () => Math.ceil(keys[2].ms * fps / 1000) - 1;
-  const xPixel = (v: number) => pad + v * (graphW - 2 * pad);
-  const yPixel = (v: number) => pad + (2 - v) * (graphH - 2 * pad) / 4;
   function draw(): void {
     const at = keys[selected];
     const out = sample(keys, ordinal, fps), [x, y, z] = out.pose;
@@ -140,9 +150,12 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
     trace.setAttribute("d", "M" + xPixel(0) + " " + yPixel(0) + " C" + xPixel(x1) + " " + yPixel(y1) + " " +
       xPixel(x2) + " " + yPixel(y2) + " " + xPixel(1) + " " + yPixel(1));
     grab.forEach((point, k) => {
-      point.setAttribute("cx", String(xPixel(at.ease[k * 2])));
-      point.setAttribute("cy", String(yPixel(at.ease[k * 2 + 1])));
-      point.style.display = selected === keys.length - 1 ? "none" : "";
+      const cx = String(xPixel(at.ease[k * 2])), cy = String(yPixel(at.ease[k * 2 + 1]));
+      point.setAttribute("cx", cx);
+      point.setAttribute("cy", cy);
+      arms[k].setAttribute("x2", cx);
+      arms[k].setAttribute("y2", cy);
+      arms[k].style.display = point.style.display = selected === keys.length - 1 ? "none" : "";
     });
     projection.replaceChildren();
     svg(projection, "rect", { x: "16", y: "9", width: "288", height: "162",
@@ -153,10 +166,19 @@ export function bindSceneDraft(root: Document, client: StudioClient, isBusy: () 
     for (const plane of visible) {
       const scale = (320 * focal / 36) / plane.depth;
       const w = plane.w * scale, h = plane.h * scale;
-      svg(projection, "rect", { x: String(160 + (plane.xyz[0] - x) * scale - w / 2),
-        y: String(90 - (plane.xyz[1] - y) * scale - h / 2), width: String(w), height: String(h),
-        fill: "var(--panel)", stroke: ["var(--muted)", "var(--red)", "var(--cyan)"][plane.order], "stroke-width": "2", "data-plane": String(plane.order) });
+      const left = 160 + (plane.xyz[0] - x) * scale - w / 2;
+      const top = 90 - (plane.xyz[1] - y) * scale - h / 2;
+      const color = ["var(--sub)", "var(--red)", "var(--cyan)"][plane.order];
+      svg(projection, "rect", { x: String(left), y: String(top), width: String(w), height: String(h),
+        fill: "var(--panel)", stroke: color, "stroke-width": "2", "data-plane": String(plane.order) });
+      if (left < 320 && left + w > 0 && top < 180 && top + h > 0) {
+        svg(projection, "text", { x: String(clamp(left + w / 2, 16, 304)), y: String(clamp(top + h / 2, 10, 170)),
+          "text-anchor": "middle", "dominant-baseline": "central", fill: color, "font-size": "12",
+          stroke: "var(--panel)", "stroke-width": "3", "paint-order": "stroke" }).textContent =
+          ["远景", "中景", "近景"][plane.order];
+      }
     }
+    if (visible.length < proxy.length) readout.value += " · 近裁切 " + projection.dataset.clipped + " 层";
   }
   function pause(): void {
     if (animation !== null) view.cancelAnimationFrame(animation);

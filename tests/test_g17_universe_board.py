@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.request import ProxyHandler, build_opener
 
 from support import ROOT
-from scripts import pack_renderer, studio_server
+from scripts import pack_renderer, studio_server, universe_board
 from scripts.universe_core import plan_universe
 import test_g4_board_visual as g4
 from test_g17_universe import synthetic_universe
@@ -22,6 +22,18 @@ PANEL = "#flow-universe"
 
 
 class UniverseBoardTests(unittest.TestCase):
+    def test_identity_ignores_only_windows_creation_time(self):
+        from types import SimpleNamespace
+        stat = SimpleNamespace(st_dev=1, st_ino=2, st_mode=3, st_size=4, st_nlink=5,
+                               st_mtime_ns=6, st_ctime_ns=7)
+        for platform in ("nt", "posix"):
+            with patch.object(universe_board.os, "name", platform):
+                original = universe_board._identity(stat)
+                for field in vars(stat):
+                    changed = SimpleNamespace(**{**vars(stat), field: 99})
+                    self.assertEqual(original == universe_board._identity(changed),
+                                     platform == "nt" and field == "st_ctime_ns", field)
+
     def _write_project(self, folder, aspect="16:9"):
         project = folder / "project.json"
         data = {"project_id": "g17_synth", "mode": "narrative_cut", "provider": "flow_inbox",

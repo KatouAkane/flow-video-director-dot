@@ -65,6 +65,7 @@ class SceneMotionTests(unittest.TestCase):
         before = self.source.read_bytes()
         data = self.review("B")
         self.assertEqual(data["keys"][2]["ms"], 1250)
+        self.assertEqual(data["keys"][0]["ease"], [.25, .1, .25, 1])
         for options in (dict(origin=False), dict(origin="null"), dict(token=False)):
             self.assertEqual(self.call(data, "PATCH", **options)[0], 403)
         self.assertEqual(self.call({}, "PATCH", "/api/approve")[0], 404)

@@ -14,6 +14,7 @@
 <span class="lamp" id="env">离线演练</span>
 <button id="tasks" hidden>任务</button>
 <button id="primary" class="primary">复制指令</button>
+<button id="fold" aria-controls="hero" aria-expanded="true">收起监看</button>
 <button id="more" aria-expanded="false" aria-controls="options" aria-label="更多">•••</button></div>
 <main>
 <section id="options" class="rail panel" hidden>
@@ -24,11 +25,11 @@
 <label><input type="checkbox" checked id="explain">显示讲解</label>
 <button id="sample">载入示例</button></section>
 <nav class="rail actions" aria-label="制片与交付">
-<button data-panel="cost">先看花费 <b id="price"></b></button>
-<button id="cloud-toggle" aria-controls="cloud" aria-expanded="false"><i></i>云端显卡</button>
+<button data-panel="cost"><span><span class="detail">先看</span>花费</span> <b id="price"></b></button>
+<button id="cloud-toggle" aria-controls="cloud" aria-expanded="false"><i></i><span>云端<span class="detail">显卡</span></span></button>
 <button class="danger" title="收工同步 Drive 并销毁实例" data-cloud="teardown" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3L22 21H2Z M12 9V14 M12 17V18"/></svg>存好并关机</button>
-<button id="tail">抽查尾帧 · 12 格</button>
-<button data-panel="delivery">剪映草稿</button><button data-panel="delivery">剪辑工程文件</button></nav>
+<button id="tail"><span><span class="detail">抽查</span>尾帧<span class="detail"> · 12 格</span></span></button>
+<button data-panel="delivery"><span>剪映<span class="detail">草稿</span></span></button><button data-panel="delivery"><span>剪辑工程<span class="detail">文件</span></span></button></nav>
 <output id="timer" hidden></output>
 <div id="job-bar" role="status" hidden><span></span>
 <progress max="100" aria-label="任务进度"></progress><output></output></div>
@@ -72,8 +73,7 @@
 <div class="rail" id="choices"><button>同侧机位</button><button>插入过渡</button><button>保留并标注越轴</button><button>对照原版</button></div>
 <output id="impact"></output></section>
 <section id="composition" hidden><div class="rail"><h2>2.5D 视差</h2><button data-help="depth">?</button>角色 12fps · 运镜 24fps<button data-help="fps">?</button></div></section>
-<div class="rail mini"><button id="empty-sample" hidden>载入示例</button>
-<button id="fold" aria-controls="hero" aria-expanded="true">收起监看</button></div>
+<div class="rail mini"><button id="empty-sample" hidden>载入示例</button></div>
 <section id="hero" aria-label="当前镜头"></section>
 <section id="overview" class="panel">
 <div class="rail"><h2 id="count">整集总览</h2><button id="scope" hidden>工程镜头</button><span id="stats"></span><span class="push" id="clock"></span></div>

@@ -44,6 +44,25 @@ class DirectorDesk(unittest.TestCase):
                             self.assertGreater(rect[3], 0)
                             self.assertGreaterEqual(rect[4], 44)
                             self.assertLessEqual(rect[5], rect[6]+1, rect)
+                            if view == "review" and (width < 1100 or height <= 640):
+                                self.assertTrue(js(cdp, """[...document.querySelectorAll('#hero .inspector,#hero dl')]
+                                  .every(n=>getComputedStyle(n).overflowY==='visible')"""))
+                            if view == "review" and width < 600:
+                                self.assertTrue(js(cdp, """(() => {
+                                  const q=s=>document.querySelector(s), nav=q('.actions');
+                                  const timer=q('#timer'), env=q('#env');
+                                  timer.hidden=false;
+                                  const disconnected=getComputedStyle(timer).display==='none';
+                                  env.classList.add('connected');
+                                  const connected=getComputedStyle(timer).display!=='none';
+                                  env.classList.remove('connected');
+                                  timer.hidden=true;
+                                  return disconnected && connected && q('.bar #fold').offsetWidth>0 && nav.scrollWidth<=nav.clientWidth &&
+                                    new Set([...nav.children].map(n=>n.offsetTop)).size===1 &&
+                                    q('#hero .screen').getBoundingClientRect().top<=innerHeight*.30 &&
+                                    q('#hero .bezel').offsetHeight<=innerHeight*.30 &&
+                                    getComputedStyle(q('.danger:disabled')).borderStyle==='dashed';
+                                })()"""))
                             report = js(cdp, "(" + CSSOM + ")(['#views button','.actions button','#stats','#hint','#filters button'])")
                             self.assertEqual(report["missing"], 0)
                             self.assertGreaterEqual(report["min"], 4.5)

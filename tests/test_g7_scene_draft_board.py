@@ -101,6 +101,18 @@ class SceneDraftBoardTests(unittest.TestCase):
                     self.assertTrue(js(cdp, f"document.hasFocus() && document.activeElement==={summary}"))
                     g4_visual.FlowG4BoardVisual.key(cdp, " ", 32, physical="Space")
                     wait_for(cdp, f"document.querySelector('{DRAFT}').open", "keyboard open")
+                    easing = "['x1','y1','x2','y2'].map(k=>+document.querySelector('[data-control='+k+']').value)"
+                    self.assertEqual(js(cdp, easing), [.25, .1, .25, 1])
+                    self.assertTrue(js(cdp, """(() => {
+                      const curve=document.querySelector('[data-role=curve]');
+                      const labels=[...document.querySelectorAll('[data-role=planes] text')];
+                      return curve.querySelectorAll('line').length===2 && labels.length===3 &&
+                        labels.every(n=>{const r=n.getBBox();return r.x>=0 && r.x+r.width<=320 &&
+                          r.y>=0 && r.y+r.height<=180});
+                    })()"""))
+                    # Exercise the coincident-handle inverse-X case independently of defaults.
+                    for name, value in zip(("x1", "y1", "x2", "y2"), (1, 0, 1, 0)):
+                        type_number(cdp, f'[data-control="{name}"]', value)
                     type_number(cdp, '[data-control="frame"]', 126)
                     out = lambda key: js(cdp, f"document.querySelector('{DRAFT} [data-role=frame-readout]').dataset.{key}")
                     self.assertEqual((out("frame"), out("x"), out("eased")), ("126", "1.0000000", "0.125000000"))
@@ -129,6 +141,7 @@ class SceneDraftBoardTests(unittest.TestCase):
                     self.assertEqual(js(cdp, checks), before_activity)
                     click(cdp, '[data-control="reset"]')
                     self.assertEqual((out("frame"), out("x")), ("0", "0.0000000"))
+                    self.assertEqual(js(cdp, easing), [.25, .1, .25, 1])
                     cdp.call("Page.reload", {"ignoreCache": True})
                     wait_for(cdp, f"!!document.querySelector('{DRAFT}')", "fresh panel")
                     self.assertFalse(js(cdp, f"document.querySelector('{DRAFT}').open"))

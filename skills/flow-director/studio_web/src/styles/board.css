@@ -9,6 +9,7 @@ button,summary,label,input{cursor:pointer;transition:color var(--ease),backgroun
 button,label{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 button{color:var(--text);background:var(--panel);border:1px solid transparent;box-shadow:var(--edge);border-radius:7px;
  font:inherit;font-size:13px;font-weight:600;padding:7px 11px}
+.panel :where(button:not(.primary)){background:color-mix(in srgb,var(--glass) 75%,var(--panel));border-color:color-mix(in srgb,var(--muted) 35%,var(--panel))}
 button:hover:enabled,button[aria-pressed=true]{background-color:var(--slot);border-color:var(--amber);color:var(--amber)}
 button:active:enabled,label:active,summary:active{transform:translateY(1px)}
 button:disabled{color:var(--muted);background:var(--panel);cursor:default}

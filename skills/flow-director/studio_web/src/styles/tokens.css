@@ -1,6 +1,6 @@
 :root {
- color-scheme:dark; --bg:#16191D; --panel:#191D21; --slot:#101316; --glass:#30363C;
- --line:rgba(255,255,255,.08); --edge:inset 0 1px 0 rgba(255,255,255,.06);
+ color-scheme:dark; --bg:#12151A; --panel:#21262E; --slot:#0D1015; --glass:#343C47;
+ --line:rgba(255,255,255,.13); --edge:inset 0 1px 0 rgba(255,255,255,.06);
  --text:#F4F4F5; --sub:#C4CCD1; --muted:#8E8E98; --amber:#F59E0B; --cyan:#94C9FF; --good:#81DFC4;
  --ink:#111215; --violet:#C6B6FF; --red:#FFA39A; --mono:Consolas,"Cascadia Mono",monospace; --ease:140ms cubic-bezier(0.22, 1, 0.36, 1);
 }

@@ -1,7 +1,7 @@
-/* flow-board-v1 source=cbb37ef4ce8eee80070f99d8a55a36ef0d6e61070e523376627218f71fc37169 payload=de0bdc581e8c73ed713303ebe6267494c77aae8df17b0ff11b06403bd234c847 */
+/* flow-board-v1 source=9aec35e01e63eb8fcfdb3b8bb3c8aee2f2dc94e0893e46f5ffa332272a7bdcd1 payload=2fe11c5f2d9509e6570a3ee353f8e0696dea24bbefe1b8a33f84674dc0c1fba3 */
 :root {
- color-scheme:dark; --bg:#16191D; --panel:#191D21; --slot:#101316; --glass:#30363C;
- --line:rgba(255,255,255,.08); --edge:inset 0 1px 0 rgba(255,255,255,.06);
+ color-scheme:dark; --bg:#12151A; --panel:#21262E; --slot:#0D1015; --glass:#343C47;
+ --line:rgba(255,255,255,.13); --edge:inset 0 1px 0 rgba(255,255,255,.06);
  --text:#F4F4F5; --sub:#C4CCD1; --muted:#8E8E98; --amber:#F59E0B; --cyan:#94C9FF; --good:#81DFC4;
  --ink:#111215; --violet:#C6B6FF; --red:#FFA39A; --mono:Consolas,"Cascadia Mono",monospace; --ease:140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -21,6 +21,7 @@ button,summary,label,input{cursor:pointer;transition:color var(--ease),backgroun
 button,label{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 button{color:var(--text);background:var(--panel);border:1px solid transparent;box-shadow:var(--edge);border-radius:7px;
  font:inherit;font-size:13px;font-weight:600;padding:7px 11px}
+.panel :where(button:not(.primary)){background:color-mix(in srgb,var(--glass) 75%,var(--panel));border-color:color-mix(in srgb,var(--muted) 35%,var(--panel))}
 button:hover:enabled,button[aria-pressed=true]{background-color:var(--slot);border-color:var(--amber);color:var(--amber)}
 button:active:enabled,label:active,summary:active{transform:translateY(1px)}
 button:disabled{color:var(--muted);background:var(--panel);cursor:default}
@@ -224,7 +225,11 @@ h2{font-size:14px}
 main{padding:0 max(2%,(100% - 1540px)/2) 32px;scroll-padding:12px}
 .actions{padding:8px 0;gap:5px;justify-content:center}
 .actions button{border-radius:20px;background:var(--panel);white-space:normal}
-.actions .danger,.actions .danger:disabled,.actions .danger:hover:enabled{color:var(--red);border:1px solid currentColor;border-radius:7px}
+.actions .danger,.actions .danger:hover:enabled{color:var(--red);border:1px solid currentColor;border-radius:7px}
+.actions .danger:disabled{border-style:dashed;border-color:color-mix(in srgb,var(--red) 38%,transparent);
+ background:color-mix(in srgb,var(--panel) 45%,transparent);color:color-mix(in srgb,var(--red) 74%,transparent);box-shadow:none}
+.actions .danger:disabled .icon{opacity:.5}
+:root[data-theme="light"] .actions .danger:disabled{color:color-mix(in srgb,var(--red) 86%,transparent)}
 #timer{display:block;text-align:center;color:var(--amber);font-size:12px;margin:0 0 6px}
 #cloud,#options,.tray,#stage,#overview,#finish,#cost>.rail{padding:var(--pad);margin:0 0 10px}
 #options,#finish,.info,.tray .rail,article header,summary,#job-bar{flex-wrap:wrap;gap:8px}
@@ -244,9 +249,8 @@ main{padding:0 max(2%,(100% - 1540px)/2) 32px;scroll-padding:12px}
 .screen:after,.storyboard:after{content:"";position:absolute;inset:7%;border:1px solid #ffffff40;pointer-events:none}
 .storyboard{margin:auto;position:relative;display:grid;place-items:center;text-align:center;aspect-ratio:var(--ratio);width:min(100%,calc(43cqh * var(--ratio)));padding:1em;color:var(--sub);background:var(--slot);font:14px var(--mono)}
 .inspector{padding:var(--pad)}
-.inspector dl{max-height:25cqh;overflow:auto;flex:auto}
+.inspector dl{flex:auto}
 .inspector button,.rail button,label,footer button{white-space:normal;max-width:100%}
-#hero .inspector{max-height:24cqh;overflow:auto}
 #hero .inspector dl{flex:none}
 #hero footer{margin-top:6px}
 #shots{grid-template-columns:minmax(0,1fr);gap:12px}
@@ -286,17 +290,17 @@ dialog img{max-height:65cqh;object-fit:contain}
  .grid #shots{grid-template-columns:repeat(2,minmax(0,1fr))}
  .grid #shots .split{display:block}
  #hero .split{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
- #hero .inspector{max-height:58cqh}
- #hero .inspector dl{max-height:29cqh}
- #composition #flow-scene-draft svg[data-role=planes]{float:left;width:53%;margin-right:2%}
- #composition #flow-scene-draft svg[data-role=curve]{width:45%}
- #composition fieldset{clear:both}
+ .motion-preview{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:2%;align-items:center}
+}
+@container (min-width:1100px) and (height > 640px){
+ .inspector dl{max-height:25cqh;overflow:auto}
+ #hero .inspector dl{max-height:46cqh}
 }
 @container (min-width:1100px){
  #hero .split{grid-template-columns:minmax(0,1fr) minmax(0,2.6fr) minmax(0,1fr);align-items:start}
  #hero .monitor{grid-column:2;grid-row:1;padding-bottom:12px}
  #hero .inspector{display:contents}
- #hero .inspector dl{grid-column:3;grid-row:1;max-height:46cqh;margin:12px}
+ #hero .inspector dl{grid-column:3;grid-row:1;margin:12px}
  #hero .inspector .spec{grid-column:1;grid-row:1;display:grid;gap:9px;margin:16px}
  #hero .inspector footer{grid-column:1/-1;padding:0 12px 12px;margin:0}
  #hero .inspector :is(.subtitle,.qa,.post,[data-expand]){grid-column:1/-1;margin:4px 12px}
@@ -319,8 +323,15 @@ dialog img{max-height:65cqh;object-fit:contain}
  .bar button{font-size:12px;padding:3px 4px}
  .lamp{font-size:11px}
  .lamp:before{margin-right:3px}
- #hero .screen{width:min(100%,calc(var(--ratio) * 26cqh))}
- #hero .monitor .bezel{position:sticky;top:0;z-index:2}
+ #hero :is(.screen,.storyboard){width:min(100%,calc(var(--ratio) * min(26cqh,30cqh - 14px)))}
+ .bar:has(#fold:not([hidden])) h1{display:none}
+ .bar #views{margin-right:auto}
+ .bar #fold{font-size:11px}
+ .actions :is(.detail,#price){display:none}
+ .actions{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center;padding:4px 0}
+ .actions button{flex:none;white-space:nowrap;font-size:11px;padding:3px clamp(2px,1cqw,6px)}
+ .bar:not(:has(#env.connected))+main #timer{display:none}
+ #hero .monitor .bezel{order:-1;position:sticky;top:0;z-index:2}
  #hero .monitor{scroll-margin-top:30cqh}
  #strip{grid-template-columns:repeat(3,minmax(0,1fr))}
  #filters{gap:2px}
@@ -342,6 +353,8 @@ dialog img{max-height:65cqh;object-fit:contain}
 #fold{display:none}
 @container (max-width:599px){
  #fold{display:inline-flex}
+ .bar:has(#fold:not([hidden])){gap:2px}
+ .bar:has(#fold:not([hidden])) button{padding-inline:2px}
  #hero.folded :is(.bezel,.tools,.coords,.modes,.arc-tools,.onion-tools,.inspector,.storyboard){display:none}
  .bar:has(#tasks:not([hidden])){gap:2px}
  .bar:has(#tasks:not([hidden])) button{padding-inline:2px}
