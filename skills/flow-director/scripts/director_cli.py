@@ -19,7 +19,7 @@ ALLOWED_ACTIONS = frozenset({
     "validate", "quote", "board", "export-draft", "qa-cutout",
     "qa-frames", "clean-patch", "audio-plan", "colab-pack", "assemble",
     "qa-audio", "close-loop", "build-timeline", "upscale", "serve", "render-pack", "bunko",
-    "render-pv", "video-backend", "satsuei",
+    "render-pv", "motion-engine", "video-backend", "satsuei",
 })
 
 
@@ -147,6 +147,15 @@ def parser():
     p.add_argument("--out", required=True)
     p.add_argument("--mode", choices=sorted(quote_gate.ALLOWED_MODES), default="tvc_trailer")
     p.add_argument("--allow-over-300", action="store_true")
+    p = commands.add_parser("motion-engine", help="离线动效调用单，显式 --run 才执行")
+    p.add_argument("--engine", default="auto")
+    p.add_argument("--source")
+    p.add_argument("--out")
+    p.add_argument("--pack", choices=PACK_IDS, default=PACK_IDS[0])
+    p.add_argument("--threshold", type=float, default=0.04)
+    p.add_argument("--margin", type=float, default=0.2)
+    p.add_argument("--root", default=".")
+    p.add_argument("--run", choices=("init", "preview", "lint", "render", "trim"))
     p = commands.add_parser("render-pack", help="用本机 Edge / Chrome 逐帧渲染动效包")
     p.add_argument("--pack", required=True, choices=PACK_IDS)
     p.add_argument("--out", required=True, help="PNG 序列目录或 .mp4 文件")
@@ -249,6 +258,9 @@ def main(argv=None):
             result = VideoBackendProvider().compile(args.level, vram_gb=args.vram_gb, plan=plan,
                 private_provider=args.private_provider, overnight_auto_teardown=args.overnight_auto_teardown)
             if args.out:
+                if result["level"] == "L3":
+                    result["colab_cli"] = colab_burst.build_colab_cli_commands(
+                        Path(args.out).name, overnight_auto_teardown=args.overnight_auto_teardown)
                 write_package(args.out, result)
         elif action == "satsuei":
             from .satsuei_kitchen import render
@@ -317,6 +329,11 @@ def main(argv=None):
             from .pv_local_cli import run_local_preview
             result = run_local_preview(args.project_dir, args.pv_plan, review=args.review,
                                        approve_snapshot=args.approve_snapshot)
+        elif action == "motion-engine":
+            from .motion_engine_router import motion_plan, run_motion
+            options = dict(engine=args.engine, source=args.source, out=args.out,
+                           threshold=args.threshold, margin=args.margin, pack=args.pack)
+            result = run_motion(args.run, root=args.root, **options) if args.run else motion_plan(**options)
         elif action == "render-pack":
             from .pack_renderer import render_pack
             result = render_pack(args.pack, args.out, fps=args.fps, aspect_ratio=args.aspect_ratio,

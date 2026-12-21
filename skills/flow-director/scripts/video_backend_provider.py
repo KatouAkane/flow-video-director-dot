@@ -7,6 +7,7 @@ import re
 import stat
 
 from . import quote_gate
+from .colab_burst import _colab_script, build_colab_cli_commands
 from .pv_project_assets import PvInputError, read_json_bytes
 
 SCHEMA = "flow-video-backend/1"
@@ -85,16 +86,6 @@ def write_package(path, job):
     return quote_gate.atomic_write_text(dest, json.dumps(job, ensure_ascii=False, indent=2))
 
 
-def _colab_script(overnight):
-    # Fixed source. The notebook supplies its installed runner and the JSON job.
-    call = 'return [dispatch(engine, job) for engine in job["engines"]]'
-    header = "def run(job, dispatch):\n"
-    if overnight:
-        return (header + "    from google.colab import runtime\n    try:\n        " + call
-                + "\n    finally:\n        runtime.unassign()\n")
-    return header + "    " + call + "\n"
-
-
 class VideoBackendProvider:
     @staticmethod
     def route(vram_gb):
@@ -137,6 +128,7 @@ class VideoBackendProvider:
                            high_low_transition=["High", "POST /free", "Low"])
         elif level == "L3":
             job.update(min_vram_gb=24, targets=["local", "colab_l4", "colab_a100"],
+                       colab_cli=build_colab_cli_commands(overnight_auto_teardown=overnight_auto_teardown),
                        auto_unassign=overnight_auto_teardown, colab_script=_colab_script(overnight_auto_teardown))
         else:
             if type(plan) is not dict or plan.get("provider") != "flow_browser":

@@ -1,0 +1,23 @@
+{
+  "fps": 24,
+  "ShotCraft": {
+    "schema": "shotcraft.schema.json",
+    "example": {"framing": "close", "duration_frames": 48, "motion_2_5d": "push", "snap_to_beat": true},
+    "steps": ["分离前景与背景，按景深分配位移并留出裁切余量", "启用吸附时将尾切点移到最近鼓点，同距取早，保持正时长并复验卡片"]
+  },
+  "OpenMotion": {
+    "steps": ["按 WAVE_PLUS §4.3 标出授权参考片的入场、停留、退场帧与缓动", "抽出品牌色、字阶、留白与节奏变量，用自有素材重建 HTML 和可寻址 GSAP 时间线", "用 data-start 和 data-duration 标时，lint 后逐帧对照遮挡与静音区间，交付可编辑工程"]
+  },
+  "SeeCut": {
+    "engine": "auto_editor", "contact_frames": 12, "research": "read_only", "max_rounds": 1,
+    "steps": ["按音量裁剪并保留气口边距", "从粗剪首尾及中间等距抽帧组成 4×3 接触表", "只读检查跳切、字幕遮脸与断句，输出带帧号的修改清单后停止，交人工确认"]
+  },
+  "gbro": {
+    "steps": ["按旁白关键词选授权 B-roll，分离纸纹、抠像主体和杂志标题", "背景缓推，主体在鼓点前两帧切入，标题错后两帧，保留字幕安全区", "检查撕边与文字对比度，导出透明叠层"]
+  },
+  "Video-to-Shader": {
+    "fps": 60, "runtime_tokens": 0, "targets": ["WebGL2", "Canvas2D", "Three.js"],
+    "steps": ["导入视频模型生成的特效参考，采样光斑半径、亮度和衰减曲线", "以秒为时间参数，用径向渐变、噪声和加色混合复现光学层", "按帧号除以 60 离线采样，对比峰值与循环接缝，在 24fps 工程按绝对时间重采样"]
+  },
+  "img2threejs": {"export": "stage_3d_core.export_img2threejs_manifest", "signature": "createGroup(): THREE.Group"}
+}

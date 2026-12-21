@@ -400,3 +400,13 @@ def blender_script(stage, camera) -> str:
         f"scene.render.resolution_x = {WIDTH}\nscene.render.resolution_y = {HEIGHT}\n"
         "scene.render.resolution_percentage = 100\n"
     )
+
+
+def export_img2threejs_manifest(module, reference):
+    """Return JSON data only. Loading reviewed TypeScript belongs to the preview host."""
+    from .motion_engine_router import asset_name
+    return dict(schema_version="flow-img2threejs/1",
+                module=asset_name(module, (".ts",)),
+                reference=asset_name(reference, (".png", ".jpg", ".jpeg", ".webp")),
+                factory="createGroup", returns="THREE.Group", units="metres",
+                module_up="+Y", stage_up="+Z", rotation_x_degrees=90, preview_only=True)

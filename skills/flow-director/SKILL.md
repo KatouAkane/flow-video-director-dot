@@ -354,3 +354,10 @@ python -B $CLI render-pack --pack pack_01_tvc_macro --config "$Proj\input\typogr
 - **`window.__seekFrame(frame, fps)`**：**确定性核心接口** —— 严格按 `t = frame / fps` 同步计算全部位移、裁切、扫光、SVG 路径与计数插值（绝不依赖系统墙钟；省略 `fps` 继承当前帧率，显式传入 `<= 0` 或非有限值时统一确定性回退至包默认帧率），返回 `{ frame, fps, timeSec, progress, sceneId, durationSec }`。
 - **`window.__getTimelineMeta()`**：返回 `{ packId, version, license, defaultFps, durationSec, totalFrames, aspectRatio, scenes }`。
 - **逐帧合片衔接**：按 `frame = 0 .. totalFrames - 1` 逐帧调用 `window.__seekFrame(frame, fps)` 截图至 `$Proj\work\card_frames\%05d.png`，再用 `director_cli.py assemble` 编入时间线或经 `export-draft` 导入剪映字卡轨。
+
+## Wave 3 离线动效与 L3 调度
+
+- 从可信工程目录调用 `python -B <scripts>/director_cli.py motion-engine` 查看 JSON。默认只选已安装且 Node 主版本 ≥22 的 HyperFrames，否则沿用本地 pack。核对所安装版本所需的 Node 补丁版本和 FFmpeg。仅有 npx 时显式加 `--engine hyperframes` 使用离线缓存。先在父目录用 `--run init` 创建 motion，再在该工程依次执行 `--run lint`、`--run preview`、`--run render`。仅对已审核工程执行外部工具。
+- `motion-engine --engine auto_editor --source talk.mp4 --threshold 0.04 --margin 0.2 --out cuts.v3` 先预览，再加 `--run trim`。相对路径使用 ASCII 字母、数字、下划线、点、短横及正斜线。用 `motion_engine_router.timeline_cuts(json.loads(...))` 将单源直切转为 24fps 区间，按源偏移裁切素材，重建 animatic 与六轨 pre-master 清单，交 `g22_fcpxml.py` 校验并输出 Apple FCPXML 1.9。裁剪单不能替代绑定哈希的清单。
+- [离线配方](recipes/index.json) 与 [镜头卡](recipes/shotcraft.schema.json) 可直接读取。`stage_3d_core.export_img2threejs_manifest("models/set.ts", "refs/set.png")` 返回仅供预演的 JSON，外部宿主审核后加载 TS。
+- `video-backend --level L3 --out job.json` 生成 `colab_cli.powershell`。在已认证且已配置 `dispatch(engine, job)` 的 flow 会话上，从任务文件所在目录按顺序执行命令，等待上一任务完成后再上传。默认保活，只有明确要求过夜时加 `--overnight-auto-teardown`。旧的一次性 colab-pack 有独立释放策略。

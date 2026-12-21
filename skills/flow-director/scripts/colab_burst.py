@@ -10,6 +10,38 @@ else:
     from quote_gate import atomic_write_text, output_path
 
 
+def _colab_script(overnight):
+    # Fixed source. The notebook supplies its installed runner and the JSON job.
+    call = 'return [dispatch(engine, job) for engine in job["engines"]]'
+    header = "def run(job, dispatch):\n"
+    if overnight:
+        return (header + "    from google.colab import runtime\n    try:\n        " + call
+                + "\n    finally:\n        runtime.unassign()\n")
+    return header + "    " + call + "\n"
+
+
+def build_colab_cli_commands(job_file="job.json", *, session="flow", overnight_auto_teardown=False):
+    """PowerShell for an existing authenticated session with dispatch(engine, job) installed."""
+    if type(overnight_auto_teardown) is not bool:
+        raise ValueError("invalid_teardown")
+    if (not isinstance(session, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", session)
+            or not isinstance(job_file, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*\.json", job_file)
+            or PureWindowsPath(job_file).is_reserved()):
+        raise ValueError("invalid Colab session or job filename")
+    # Never execute code supplied by the uploaded JSON.
+    script = (_colab_script(overnight_auto_teardown)
+              + "\nimport json\nwith open('/content/flow-job.json', encoding='utf-8') as f:\n"
+              + "    job = json.load(f)\n"
+              + f"if job.get('level') != 'L3' or job.get('auto_unassign') is not {overnight_auto_teardown}:\n"
+              + "    raise ValueError('incompatible Flow job')\nrun(job, dispatch)\n")
+    return dict(auto_unassign=overnight_auto_teardown, powershell=[
+        f"colab upload -s {session} '.\\{job_file}' /content/flow-job.json",
+        "if ($LASTEXITCODE -ne 0) { throw 'Colab upload failed' }",
+        f"@'\n{script}'@ | colab exec -s {session}",
+        "if ($LASTEXITCODE -ne 0) { throw 'Colab execution failed' }",
+    ])
+
+
 def decide_compute_route(total_frames, estimated_vram_gb=2.2, requested_target="auto"):
     if requested_target != "auto":
         if requested_target not in {"local_5070", "colab_l4", "colab_a100"}:

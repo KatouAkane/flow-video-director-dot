@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ShotCraft",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["framing", "duration_frames", "motion_2_5d", "snap_to_beat"],
+  "properties": {
+    "framing": {"enum": ["wide", "medium", "close", "macro"]},
+    "duration_frames": {"type": "integer", "minimum": 1, "maximum": 1440},
+    "motion_2_5d": {"enum": ["hold", "push", "pull", "pan_left", "pan_right", "orbit"]},
+    "snap_to_beat": {"type": "boolean"}
+  }
+}
