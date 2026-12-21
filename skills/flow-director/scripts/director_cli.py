@@ -51,7 +51,9 @@ def parser():
     p.add_argument("--background", required=True)
     p.add_argument("--characters", nargs="+", required=True, help="按动作顺序传入透明 PNG")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--settings", help="滤镜和相机参数 JSON")
+    p.add_argument("--preset", choices=("daylight_classroom", "golden_backlight"),
+                   help="A-1 双档撮影预设（daylight_classroom 0.91 防白衣雾圈 / golden_backlight 0.80）")
+    p.add_argument("--settings", help="滤镜和相机参数 JSON（覆盖预设）")
     p.add_argument("--out", required=True, help="新 PNG 目录或 MP4 文件")
     p = commands.add_parser("rig-preview", help="本机线框预演")
     p.add_argument("--plan", required=True)
@@ -265,7 +267,8 @@ def main(argv=None):
         elif action == "satsuei":
             from .satsuei_kitchen import render
             result = render(args.background, args.characters, args.out, seed=args.seed,
-                            settings=read_json(args.settings) if args.settings else None)
+                            settings=read_json(args.settings) if args.settings else None,
+                            preset=args.preset)
         elif action == "rig-preview":
             from .camera_rig_3d import compile_blender_rig_bundle, render_local_wireframe_preview
             shot = next((x for x in plan["shots"] if x["shot_id"] == args.shot_id

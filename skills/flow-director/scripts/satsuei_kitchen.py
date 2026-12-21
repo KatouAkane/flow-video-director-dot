@@ -12,19 +12,27 @@ from . import fast_assembler, pack_renderer
 from .quote_gate import output_path
 
 FPS = 24
-DEFAULTS = dict(bloom=.42, atmosphere=.28, light_wrap=.55, grain=.24, filmic=.48,
-                aberration_px=.75, pan_x=.025, pan_y=.008, zoom=.04, light_change=.18)
+DEFAULTS = dict(bloom=.42, bloom_threshold=.68, atmosphere=.28, light_wrap=.55, grain=.24,
+                filmic=.48, aberration_px=.75, pan_x=.025, pan_y=.008, zoom=.04, light_change=.18)
+PRESETS = {
+    "daylight_classroom": dict(bloom=.28, bloom_threshold=.91, atmosphere=.22, light_wrap=.45,
+                               grain=.18, filmic=.42, aberration_px=.55, light_change=.12),
+    "golden_backlight": dict(bloom=.46, bloom_threshold=.80, atmosphere=.34, light_wrap=.62,
+                             grain=.22, filmic=.52, aberration_px=.85, light_change=.22),
+}
 
 
-def _options(settings):
+def _options(settings, preset=None):
+    if preset is not None and preset not in PRESETS:
+        raise ValueError("invalid_satsuei_preset")
     if settings is None:
         settings = {}
     if type(settings) is not dict or settings.keys() - DEFAULTS.keys():
         raise ValueError("invalid_satsuei_settings")
-    values = DEFAULTS | settings
+    values = DEFAULTS | (PRESETS[preset] if preset is not None else {}) | settings
     for key, value in values.items():
         low = -.25 if key in ("pan_x", "pan_y") else 0
-        high = 1.5 if key == "aberration_px" else .25 if key.startswith("pan_") else 1
+        high = 1.5 if key == "aberration_px" else .25 if key.startswith("pan_") else .99 if key == "bloom_threshold" else 1
         if type(value) not in (float, int) or not low <= value <= high:
             raise ValueError("invalid_satsuei_" + key)
     return values
@@ -80,7 +88,8 @@ def _optics(bg, cel, phase, rng, cfg):
                                      resample=Image.Resampling.BILINEAR)
             color[..., ch] += (np.asarray(offset) - color[..., ch]) * edge[..., 0] * wrap
     if cfg["bloom"]:
-        highlights = np.clip((fg - .68) / .32, 0, 1) * alpha
+        thr = cfg["bloom_threshold"]
+        highlights = np.clip((fg - thr) / max(1e-4, 1. - thr), 0, 1) * alpha
         glow = Image.fromarray(_rgb(highlights)).filter(ImageFilter.GaussianBlur(2.5 * radius))
         color += (1 - color) * _unit(glow) * min(1, cfg["bloom"] * light)
     if atmosphere:
@@ -96,9 +105,9 @@ def _optics(bg, cel, phase, rng, cfg):
     return _rgb(color)
 
 
-def iter_frames(background, characters, *, seed=0, settings=None):
+def iter_frames(background, characters, *, seed=0, settings=None, preset=None):
     """Yield RGB8 frames. Each cel covers two output frames, never two camera ticks."""
-    cfg = _options(settings)
+    cfg = _options(settings, preset=preset)
     if type(seed) is not int or not 0 <= seed < 2**64 or not characters:
         raise ValueError("invalid_seed_or_empty_cels")
     bg = _load(background, "RGB")
@@ -114,7 +123,8 @@ def iter_frames(background, characters, *, seed=0, settings=None):
         yield _optics(_camera(bg, phase, .45, cfg), _camera(cel, phase, 1., cfg), phase, rng, cfg)
 
 
-def render(background, characters, out, *, seed=0, settings=None):
+def render(background, characters, out, *, seed=0, settings=None, preset=None):
+    _options(settings, preset=preset)
     dest = output_path(out)
     movie = dest.suffix.lower() == ".mp4"
     bg = _load(background, "RGB")
@@ -126,7 +136,7 @@ def render(background, characters, out, *, seed=0, settings=None):
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     def frames():
-        for pixels in iter_frames(bg, characters, seed=seed, settings=settings):
+        for pixels in iter_frames(bg, characters, seed=seed, settings=settings, preset=preset):
             with BytesIO() as buf:
                 Image.fromarray(pixels).save(buf, format="PNG", compress_level=1)
                 yield buf.getvalue()
@@ -149,5 +159,8 @@ def render(background, characters, out, *, seed=0, settings=None):
             for i, data in enumerate(frames()):
                 (pending / f"{i:06d}.png").write_bytes(data)
         os.replace(pending, output_path(dest))
-    return dict(output=str(dest), frames=2 * len(characters), fps=FPS, character_fps=12,
-                width=w, height=h, codec=codec, seed=seed)
+    receipt = dict(output=str(dest), frames=2 * len(characters), fps=FPS, character_fps=12,
+                   width=w, height=h, codec=codec, seed=seed)
+    if preset is not None:
+        receipt["preset"] = preset
+    return receipt

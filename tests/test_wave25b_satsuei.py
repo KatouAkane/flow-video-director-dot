@@ -144,3 +144,39 @@ class Satsuei(unittest.TestCase):
         for actual, expected in zip(frames, kitchen.iter_frames(bg, cels, seed=33), strict=True):
             self.assertLess(np.mean(np.abs(actual.astype(float) - expected)), 6)
         print(json.dumps(receipt | {"output": movie.name, "bytes": movie.stat().st_size}))
+
+    def test_dual_a1_presets_bloom_thresholds_and_cli_override(self):
+        self.assertEqual(kitchen.PRESETS["daylight_classroom"]["bloom_threshold"], 0.91)
+        self.assertEqual(kitchen.PRESETS["golden_backlight"]["bloom_threshold"], 0.80)
+        # Bright uniform patch (luma ~0.85): default 0.68 blooms it; daylight_classroom (0.91) has zero halo.
+        dark_bg = Image.new("RGB", (64, 64), (10, 10, 10))
+        shirt = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(shirt).rectangle((20, 20, 44, 44), fill=(217, 217, 217, 255))
+        no_bloom = next(kitchen.iter_frames(dark_bg, [shirt], settings=OFF | dict(bloom=0, bloom_threshold=.91)))
+        daylight = next(kitchen.iter_frames(dark_bg, [shirt], settings=OFF | dict(bloom=.5, bloom_threshold=.91)))
+        legacy68 = next(kitchen.iter_frames(dark_bg, [shirt], settings=OFF | dict(bloom=.5, bloom_threshold=.68)))
+        self.assertEqual(daylight.tobytes(), no_bloom.tobytes())
+        self.assertGreater(float(legacy68[18, 32, 0]), float(daylight[18, 32, 0]))
+        # Golden backlight (0.80) blooms 0.85 highlights while daylight_classroom (0.91) suppresses halo.
+        golden = next(kitchen.iter_frames(dark_bg, [shirt], settings=OFF | dict(bloom=.5, bloom_threshold=.80)))
+        self.assertGreater(float(golden[18, 32, 0]), float(daylight[18, 32, 0]))
+        # Preset + settings override + CLI --preset
+        opts = kitchen._options({"bloom": 0.15}, preset="daylight_classroom")
+        self.assertEqual((opts["bloom"], opts["bloom_threshold"]), (0.15, 0.91))
+        with self.assertRaises(ValueError):
+            kitchen._options(None, preset="unknown_preset")
+        with self.assertRaises(ValueError):
+            kitchen._options({"bloom_threshold": 1.0})
+        bg_p, cel_p = self.root / "bg_p.png", self.root / "cel_p.png"
+        self.bg.save(bg_p)
+        self.cels[0].save(cel_p)
+        out = self.root / "frames_daylight"
+        buf = StringIO()
+        with redirect_stdout(buf), patch.object(kitchen.fast_assembler, "resolve_tool", side_effect=AssertionError):
+            self.assertEqual(director_cli.main([
+                "satsuei", "--background", str(bg_p), "--characters", str(cel_p),
+                "--preset", "daylight_classroom", "--out", str(out),
+            ]), 0)
+        self.assertEqual(json.loads(buf.getvalue())["preset"], "daylight_classroom")
+        with Image.open(out / "000000.png") as frame:
+            self.assertEqual(frame.tobytes(), next(kitchen.iter_frames(self.bg, [self.cels[0]], preset="daylight_classroom")).tobytes())
